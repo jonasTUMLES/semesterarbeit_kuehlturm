@@ -2,8 +2,11 @@
 
 Semester thesis extension: an open wet cooling tower for the same cooling task as the dry cooler (water 37 °C -> 25 °C),
 compared with the dry and the hybrid cooler over the Munich climate year. Status: `moist_air.py`, `poppe.py` (design
-mode, unsaturated and supersaturated air) and `fill_evaluation.py` implemented and tested
-(`tests/test_cooling_tower.py`); fill correlation, pressure drop, water balance, design and operation still open.
+mode, unsaturated and supersaturated air), `fill_evaluation.py`, `fill.py` and `pressure_drop.py` implemented and tested
+(`tests/test_cooling_tower.py`); design point Munich and a first hand design done and confirmed with CoolProp
+(`hand_design.py`); `evaluate.py`: air flow for the water target and rating at a given air flow (building blocks 2
+and 3); one operating point with pressure drop and fan power, the year loop and the water balance
+(`water_balance.py`) done; pump power, geometry and the automated design still open.
 
 ## Decisions
 
@@ -14,7 +17,18 @@ mode, unsaturated and supersaturated air) and `fill_evaluation.py` implemented a
   only from the extra assumption of saturated outlet air and is not accurate (Kloppers & Kröger 2005, J. Eng. Gas
   Turbines Power 127, pp. 1, 5; IJHMT 48, pp. 765 f.; VDI-Wärmeatlas N4, p. 1947). Merkel is not implemented; Poppe's limiting
   case (Le_f = 1, no evaporation loss) is used only to validate the implementation (Perry's Example 12-10).
-- **Consistency rule**: fill data evaluated with Poppe (Kloppers dissertation, App. T).
+- **Consistency rule**: fill data evaluated with Poppe (Kloppers dissertation, App. T). No mixing of a Merkel fill
+  correlation with the Poppe design and no Merkel-Merkel sizing of the fill: one method (Poppe) for fill data, design
+  and water consumption (decision 2026-11-20, see "Data situation").
+- **Fill**: Kloppers' cross-corrugated film fill only (chosen for its high Merkel number per metre of fill;
+  the only film fill with a complete public raw data set, see "Data situation").
+- **Air velocity in the fill**: 3 m/s, middle of the range 2.5-3.5 m/s that VDI N4 gives for forced-draft towers
+  (VDI-Wärmeatlas N4, Sec. 3.1.5, p. 1942: "Luftgeschwindigkeiten von 2,5 bis 3,5 m/s im Turm", limited to < 3.5 m/s
+  against water carry-over). Referred to the mean velocity in the fill cross-section (`v_fill`, own reading -- VDI
+  says only "im Turm").
+- **Design ambient**: VDI N4 rule (wet bulb not exceeded on more than ten days per year), real hour of the climate
+  year (section "Design point Munich"). Stricter than the predecessor's dry-cooler point (20 °C / 60 %, exceeded in
+  20 % of the hours) on purpose: the dry cooler has the hybrid (precooling) fallback, the cooling tower has none.
 - **Site**: Munich (DWD station 03379, `climate_data/`, shared with the dry-cooler comparison).
 
 ## Reuse of the predecessor's code
@@ -100,6 +114,263 @@ The remaining -0.13 % is the property model (systematic). The deviation from the
 same for Kloppers' own Poppe values, i.e. a property of the model / measurement, not of the implementation.
 The column `Me_P_calc` is the consistent data base for the fill correlation (`fill.py`).
 
+## Fill correlation (`fill.py`)
+
+Me/L_fi = c1 G_W^c2 G_L^c3 L_fi^c4 (form of Kloppers T.1 / Kloppers & Kröger 2005, HTE 26(4), without temperature
+term), least squares on ln(Me/L_fi) over the 54 re-evaluated tests (column `Me_P_calc`, CoolProp):
+
+| fitted to | c1 | c2 (G_W) | c3 (G_L) | c4 (L_fi) | R^2 / rms / max |
+|---|---|---|---|---|---|
+| own Poppe evaluation (used) | 1.188165 | -0.418096 | 0.712917 | -0.278129 | 0.9870 / 3.95 % / 12.59 % |
+| Kloppers' Me_P (check) | 1.190879 | -0.419640 | 0.714317 | -0.278358 | |
+| Kloppers' Me_M (comparison only) | 1.095551 | -0.479172 | 0.773185 | -0.309588 | |
+
+Standard errors (own fit): ln c1 0.0273, c2 0.0163, c3 0.0132, c4 0.0196. Validity = test range: G_W 2.687-6.831,
+G_L 1.181-4.186 kg/(m^2 s), L_fi 0.6-1.2 m, water inlet 37.3-47.6 °C; `check_range` warns outside. Fill height in
+closed form: L_fi = (Me_req/(c1 G_W^c2 G_L^c3))^(1/(1+c4)).
+
+No water-temperature term: exponent +0.32 +- 0.33, T_wi correlated with L_fi (r = -0.73) and G_W (r = -0.55), no
+improvement of the fit; all temperature exponents in the literature (Kloppers R.6-R.10, T.2; VDI N4 Abb. 9a) are
+Merkel-based.
+
+## Data situation: other fill data (literature search 2026-11-20)
+
+A Poppe evaluation needs raw tests with the inlet air humidity (wet bulb or relative humidity) and the pressure, per
+fill height and with separate water and air loadings. Found:
+
+| source | fill | evaluation | usable for Poppe? |
+|---|---|---|---|
+| Kloppers 2003, App. T | cross-corrugated film, 0.6/0.9/1.2 m, 54 tests | Merkel, Poppe, e-NTU | yes (used) |
+| Kloppers 2003, App. R / App. S | trickle (1.08-1.98 m) / splash (2.5-3.2 m) | Merkel, Poppe, e-NTU | yes, but not film; not used |
+| Vitkovic 2017 (MCM'17, HTFF 136) | film, 4 and 6 layers, 12 points | Merkel | no: inlet air humidity and pressure missing, fill product not named |
+| Dvořák & Nožička 2014 (EPJ Web Conf. 67) | film, 6 layers | Merkel | no: diagrams only |
+| Reuter & Kröger 2009 (R&D J. SAIMechE 25) | cross-fluted film, wettability | Merkel | no: Merkel-number ratios only |
+| Ruiz et al. 2022 (Appl. Therm. Eng. 206, 118065) | trickle-type, inverted prototype | Merkel, whole tower Me = 0.4913 (L/G)^-0.3435 | no: 6 averaged runs, no pressure, no cross-section, not film |
+| Lucas et al. 2009 / 2013 (refs. in Ruiz et al.) | commercial film-fill tower | Merkel, whole-tower characteristic | no: tower characteristic, not a fill characteristic |
+| manufacturer data (CTI) | various | Merkel KaV/L | no raw data |
+
+Ready-made Poppe correlations for film fills: only Kloppers' own (Tables T.3/T.7/T.11, same 54 tests). The design is
+therefore limited to the range of Kloppers' film fill. Size of the error a Merkel fill correlation would cause in a
+Poppe design, for this fill: Me_P/Me_M = 1.07-1.28 for the same test (Tables T.2/T.6/T.10).
+
+## Design point Munich
+
+Rule: VDI N4, Sec. 6.1: wet-bulb temperature "die an zehn Tagen pro Jahr nicht überschritten wird". Climate year of
+the predecessor (DWD 03379, 2025-10-09 .. 2026-10-08, 8760 h, RH capped at 99 %). Evaluation: wet bulb of every hour,
+daily maximum, sorted descending; the 11th day is the design day (exceeded on 10 days). Design state = the measured
+hour of that day with the highest wet bulb (no averaging over several hours):
+
+| quantity | value |
+|---|---|
+| hour | 2026-08-28 10:00 UTC |
+| dry bulb T_L,in | 29.2 °C (measured) |
+| relative humidity | 46.9 % (measured) |
+| pressure p | 94950 Pa (measured station pressure) |
+| humidity Y_in | 0.01277 kg/kg (computed) |
+| wet bulb | 20.60 °C (computed, CoolProp; Kröger: 20.59 °C) |
+
+Other readings of the rule, for comparison: ASHRAE 0.4 % (35 h) 20.51 °C; 10 days x 24 h = 240 h exceeded 19.10 °C;
+daily mean exceeded on 10 days 18.86 °C. Highest wet-bulb hour of the year (predecessor's `wettest_warm`):
+2026-08-01 18h, 22.8 °C / 91.3 %. Limitation: one year of data, the VDI rule is meant as a long-term statistic.
+
+First computed by inverting Kröger's humidity-from-wet-bulb relation (Kröger 2004, Eq. A.3.5) with Kröger's
+saturation pressure; confirmed with CoolProp (`weather.add_wet_bulb`, `python -m cooling_tower.hand_design`,
+2026-11-22): same design day and hour, the same ten days above it, wet bulb 20.60 °C.
+
+## First hand design (2026-11-20)
+
+Task as the predecessor: 1 kg/s water per module, 37 -> 25 °C (Q about 50 kW), approach to the wet bulb 4.4 K.
+Everything scales with the water flow (area, air flow, fan power, evaporation per kg/s); fill height, Me and
+Delta_p depend only on the loadings. Computed with poppe.design, the own fill correlation and pressure_drop.py,
+first with Kröger's properties; `python -m cooling_tower.hand_design` recomputes the design point and this section
+with CoolProp. The CoolProp run (2026-11-22) agrees in the fourth digit (1.2 m: m_W/m_L 0.8573, Me_req 2.0298,
+A_fr 0.3687 m^2, air out 31.20 °C / 0.02949, Delta_p 166.1 Pa, P_F 258.2 W, evaporation 70.2 kg/h); the values
+below are the Kröger ones.
+
+Procedure: v_fill = 3 m/s fixes the air loading (G_L about 3.16-3.18 kg/(m^2 s), changes only with the density). The
+only free variable is then m_W/m_L; it sets G_W, A_fr, Me_req and the fill height:
+
+| m_W/m_L | Me_req | G_W | A_fr [m^2 per kg/s] | L_fi required [m] | in test range? |
+|---|---|---|---|---|---|
+| 0.60 | 1.71 | 1.91 | 0.524 | 0.77 | no (G_W) |
+| 0.70 | 1.82 | 2.22 | 0.450 | 0.91 | no (G_W) |
+| 0.80 | 1.95 | 2.53 | 0.395 | 1.09 | no (G_W) |
+| **0.857** | **2.03** | **2.71** | **0.369** | **1.20** | **yes** |
+| 0.90 | 2.10 | 2.85 | 0.352 | 1.30 | no (L_fi) |
+| 1.00 | 2.29 | 3.15 | 0.317 | 1.55 | no (L_fi) |
+| 1.20 | 2.84 | 3.77 | 0.266 | 2.33 | no (L_fi), supersaturated |
+
+From about m_W/m_L = 1.75 the air reaches the water temperature (PoppeError, task not feasible). With the fill in
+0.3 m layers only 1.2 m (4 layers) lies in the test range; 0.9 m would need G_W = 2.20 (below the tested 2.69).
+
+Result per 1 kg/s water:
+
+| quantity | value |
+|---|---|
+| m_W/m_L | 0.857 (dry air 1.167 kg/s) |
+| frontal area A_fr | 0.369 m^2 (about 0.61 x 0.61 m) |
+| fill height | 1.2 m (4 layers) |
+| Me_req | 2.03 |
+| air outlet | 31.2 °C, Y_out = 0.0295, not supersaturated |
+| Delta_p | 166 Pa: fill 118.8, drift eliminator 24.4, fan -> plenum 10.6, exit 5.0, water distribution 2.5, supports 2.4, fan inlet 1.5, spray zone 1.0 |
+| volume flow at the fan | 1.09 m^3/s |
+| fan power (eta_F = 0.7) | 258 W (about 0.5 % of Q) |
+| evaporation | 70 kg/h (about 2 % of the water flow), without drift and blowdown |
+
+Comparison 0.9 m fill (extrapolated in G_W): 264 W, 23 % more area -- no advantage.
+
+Assumptions: fan area A_F = 0.4 A_fr (no `geometry.py` yet), plenum and outlet = A_fr, drift eliminator type c,
+L_sp = 0.15 m, pump power not included.
+
+Remarks: the solution lies at two edges of the test range at once (L_fi = 1.2 m, G_W about 2.7) and has no reserve;
+the water inlet 37.0 °C is just below the tested 37.3-47.6 °C (the correlation has no temperature term).
+
+## Operation (`evaluate.py`) -- building blocks 2 and 3
+
+In every operating point the Merkel number the Poppe equations require must equal the one the fill provides:
+Me_req(T_W_o, m_dot_L, ambient) = Me_fill = c1 G_W^c2 G_L^c3 L_fi^(1 + c4) with G_L = m_dot_L / A_fr. Me_req comes
+from `poppe.design` (no separate rating integration). `Tower` holds what is built (A_fr, L_fi, m_dot_W, design air
+flow = full fan speed, fill correlation).
+
+- `air_flow_for_target` (block 2): T_W_o = target, brentq on m_dot_L in [m_dot_L_min, m_dot_L_design]. More air
+  lowers Me_req and raises Me_fill -> one root. Outside the interval: `NotBracketed` with side 'low' (the smallest
+  air flow already reaches the target) or 'high' (full air flow is not enough).
+- `rate` (block 3): air flow given, brentq on T_W_o in [max(T*, 0.01 °C), T_W_i - 0.001 K]. T* (`T_W_o_limit`):
+  h''_L(T*) = h_L,in, below it the driving force at the bottom is negative; T* lies slightly below the wet bulb
+  (20.51 vs. 20.59 °C at the design hour, Kröger), because at the wet bulb the saturated air also holds the enthalpy
+  of the evaporated water. If the fill would cool the water to 0.01 °C: `NotBracketed('low')` (frost).
+- Where `poppe.design` has no solution, Me_req is set to 1e6 ("infinitely much fill"): the residual stays monotonic,
+  brentq still finds the root in the feasible part. Besides `PoppeError`, a plain `ValueError` from
+  `moist_air.T_L_from_h_L` can occur close to the pinch (trial outlet humidity -> air enthalpy outside -40..60 °C);
+  it is treated as infeasible as well, invalid inputs are checked before.
+
+Decisions (2026-11-22): A) smallest air flow = lower end of the tested air loading, G_L = 1.181 kg/(m^2 s) (no
+extrapolation); B) overcooling is accepted (no bypass); C) frost is only flagged for now; D) the warming of the air
+by the fan (about 0.2 K at the design point, P_F/(m_L c_p)) is neglected for now.
+
+Behaviour of a tower close to the hand design (m_W/m_L 0.85, A_fr 0.3718 m^2, fill 1.19 m; Kröger properties):
+
+| ambient | T_W_o at m_dot_L_min | air flow for 25 °C |
+|---|---|---|
+| -20 °C | 23.7 °C (overcooling) | -- |
+| -10 °C | 24.7 °C (overcooling) | -- |
+| -5 °C | 25.3 °C | 38 % of the design air flow |
+| 0 °C | 25.9 °C | 41 % |
+| 10 °C | 27.1 °C | 49 % |
+| 24 °C | 29.5 °C | 79 % |
+| hottest hour 2026-08-01 (wet bulb 21.7 °C), full air flow | 25.7 °C (target missed) | -- |
+
+At m_dot_L_min the water-to-air ratio is about 2.3: the air heats up close to the water temperature at the top
+whatever its inlet temperature, so overcooling occurs only below about -7 °C and only by about 1 K; with decision A
+the fan practically never runs below about 38 % of the design air flow.
+
+Tests: design point reproduced in both directions (air flow rel. < 1e-4, T_W_o = 25.000 °C), rating inverse of the
+air-flow search, more air -> colder water and never below T*, hottest hour 'high', -15 °C 'low' with overcooling,
+T* below the wet bulb. The Kröger range warnings (air temperatures of -7 to 0 °C) seen in some of these tests are
+presumably trial states of infeasible iterations close to the pinch (not traced; results unaffected).
+
+### Building block 4: `control_point` (one hour)
+
+1. `air_flow_for_target` for 25 °C. Result: regime 'controlled'. `NotBracketed('low')`: regime 'min_air', rating
+   at m_dot_L_min (overcooling accepted, decision B). `NotBracketed('high')`: regime 'full_air', rating at full air
+   flow, target missed (limited). If the rating reports frost (water would reach 0.01 °C), the point is computed at
+   0.01 °C and flagged.
+2. For the resulting point: pressure drop (`pressure_drop.tower_pressure_drop`, `Tower.path`), fan power, heat
+   rejected Q = m_L (h_L,o - h_L,i) (air side; equals the water side incl. evaporation, VDI N4 Gl. 17, test),
+   evaporation, air outlet, fill range check.
+3. Result row with the column names of `comparison/evaluate.run_point` where they fit: T_a_amb, T_c_i, T_c_o, T_a_o,
+   Q_kW, m_dot_a, V_dot_a, Delta_p_a, P_fan, P_pump (NaN: delivery head open), m_dot_ev, target_met (T_c_o <= 25 +
+   TARGET_TOL, TARGET_TOL = 0.01 K as comparison/config), limited, freeze (ambient < 0 °C or water frost); plus
+   regime, Y_amb, Y_a_o, supersat, load (= m_L / m_L,design), v_fill, Me, fill_in_range.
+
+Run time: 10 RK4 intervals in operation (Me within 1e-5 rel. of 20/40 intervals at the design, a cold and a
+supersaturated point, test < 1e-4); air-flow search tolerance 1e-4 of the design air flow.
+
+Example (tower of the tests close to the hand design, A_F = 0.4 A_fr, Kröger properties, per kg/s water):
+
+| ambient | regime | T_c_o | air flow | v_fill | Delta_p | P_fan | evaporation |
+|---|---|---|---|---|---|---|---|
+| design hour 29.2 °C | controlled | 25.00 °C | 100 % | 3.00 m/s | 165 Pa | 258 W | 70.2 kg/h |
+| 24 °C, Y 0.011 | controlled | 25.00 °C | 79 % | 2.33 m/s | 101 Pa | 121 W | 64.3 kg/h |
+| 10 °C, Y 0.005 | controlled | 25.00 °C | 49 % | 1.41 m/s | 40 Pa | 28 W | 58.1 kg/h |
+| hottest hour 22.8 °C, wet bulb 21.7 °C | full_air (limited) | 25.70 °C | 100 % | 2.96 m/s | 163 Pa | 250 W | 56.9 kg/h |
+| -15 °C, Y 0.0009 | min_air (freeze flag) | 24.19 °C | 37 % | 1.03 m/s | 24 Pa | 12 W | 58.4 kg/h |
+
+### Building block 5: `year` and `annual_summary`
+
+- `year(tower, df=None, stride=1)`: `control_point` for every stride-th hour of the climate year (predecessor's
+  `weather.load_year` / `hourly_states`, RH capped at 99 %), inlet humidity from T, phi, p with CoolProp
+  (`moist_air.Y_inlet`). One row per hour (index UTC). An hour that fails is kept with the message in `error`, the
+  year runs to the end.
+- `annual_summary(rows, hours_per_row=stride)` per module: E_fan_kWh, E_pump_kWh (NaN, pump power open), Q_MWh,
+  water_evap_m3 (evaporation only, 1000 kg/m^3 as the predecessor), hours: target met, limited, full air, min air,
+  freeze, fill out of range, error; mean load, highest T_c_o, highest fan power.
+- Tower for the year: `hand_design.design_tower(L_fi=1.2)` (solve_for_height at the design point, A_F = 0.4 A_fr).
+- Run: `python -m cooling_tower.evaluate [stride]`; result in `output/cooling_tower_year_stride<n>.csv` (git-ignored).
+  Expected run time with CoolProp: about 0.35 s per hour (timing check 2026-11-22, 20 intervals; now 10), i.e. well
+  under an hour for the full year.
+
+### Year report (`year_report.py`)
+
+From the hourly rows of a year run: table per calendar month and for the year (hours, mean ambient temperature,
+mean load, mean / max fan power, fan energy, evaporation, drift, blowdown, make-up, wastewater, heat, hours limited /
+min air / freeze, highest water outlet temperature, monthly shares of fan energy and evaporation), printed and written
+as `<name>_monthly.csv`, and one figure `<name>.png` (fan energy and mean load per month, make-up water per month
+split into evaporation / drift / blowdown, daily means over the year, duration curve of the load), and an Excel
+workbook `<name>.xlsx` (sheets 'Monate' with the year row, the shares and the water costs as Excel formulas and the
+water price / wastewater fee as input cells below the table, 'Stunden' with all hourly rows and a filter, 'Info';
+needs openpyxl, added to requirements.txt).
+October combines 9-31 Oct 2025 and 1-8 Oct 2026. Called at the end of every year run;
+on an existing file: `python -m cooling_tower.year_report [output/cooling_tower_year_stride1.csv] [--show]`.
+
+### Full year (2026-11-24, CoolProp, tower of `design_tower`: A_fr 0.3687 m^2, 1.2 m, A_F = 0.4 A_fr)
+
+Run time 62 min. Per module (1 kg/s water): fan energy 427 kWh (mean 49 W, max 261 W), evaporation 523 m^3
+(1.66 % of the circulated water), heat 455.6 MWh; 8698 h controlled, 33 h min air (-6.8 to -10.7 °C, T_c_o down
+to 24.66 °C), 29 h full air; 28 h limited (T_c_o up to 25.72 °C) on exactly the 10 days above the design day of the
+VDI rule (19/24/27/29 June, 1-5 and 27 August) -- design rule and operation agree; 875 h freeze flag (= hours below
+0 °C); no errors, all hours inside the tested range; load median 0.52, 90 % of the hours below 0.75; outlet air
+supersaturated in 88 % of the hours. June-August: 52 % of the fan energy; evaporation per month 39-47 m^3.
+
+## Water balance (`water_balance.py`)
+
+Balance of the basin, steady state, per hour from the evaporation of the year rows:
+
+| quantity | formula | source |
+|---|---|---|
+| make-up M_mu | M_ev + M_d + M_b | Perry's Eq. 12-18 (p. 12-17); Hensley Eq. 2 |
+| evaporation M_ev | Poppe (`m_dot_ev`) | VDI N4 Gl. 24 |
+| drift M_d | 0.0002 M_W (M_W = 1 kg/s circulating water) | Perry's Eq. 12-20 (< 0.02 % with modern eliminators) |
+| blowdown M_b | M_ev / (KF - 1) - M_d, not below 0 | VDI N4 p. 1956 after Gl. 50; Perry's Eq. 12-22; Hensley Eq. 5 |
+| wastewater | = M_b (evaporation and drift leave with the air) | |
+| cycles KF | TDS_max / TDS_make-up = 850 / 387.8 = 2.19 | VDI N4 Gl. 50 |
+
+TDS_max = 850 ppm (VDI N4 p. 1956: 800-900 ppm). TDS_make-up = 0.7 mg/l per µS/cm x 554 µS/cm (SWM Wasseranalyse)
+= 387.8 mg/l. Factor 0.7 from Kölle, *Wasseranalysen - richtig beurteilt*, 4th ed. 2017, Sec. 3.10.2: apart from
+special cases the residue on evaporation (Abdampfrückstand) is fairly proportional to the conductivity, 1000 µS/cm
+correlate with 700 mg/l (after Sontheimer et al. 1980). The residue on evaporation is the weighed dissolved matter,
+i.e. what TDS means. Consistent with US EPA "5.9 Conductivity" (citing Standard Methods 2510, APHA 1992): 0.55-0.9,
+empirically determined. Bergemann 2005 (Wassergütestelle Elbe, Sec. 3.1) gives 0.43-0.53 for fresh water, but for
+the salt content without bicarbonate (own reading), so not applicable here. Earlier value 0.5 (OsmoFresh blog)
+replaced 2026-11-27. With unclipped blowdown
+M_mu = M_ev KF/(KF - 1), independent of the drift (the drift only replaces part of the blowdown).
+
+Per hour quasi-steady (the blowdown follows the evaporation of the same hour; the real basin concentration lags, the
+annual sums are the same). Costs: make-up x water price 1.84 EUR/m^3 (as the predecessor, SWM net from 2026-07-01),
+Munich wastewater fee (Schmutzwassergebühr) 2.02 EUR/m^3, no VAT (Münchner Stadtentwässerung, EAS), on the
+blowdown only. Munich charges by default on the whole fresh water (Frischwassermaßstab); water not discharged to the
+sewer is deducted on application if measured with a calibrated intermediate meter (Zwischenzähler, § 7 EAS).
+Assumed (variant b, decision 2026-11-27): meter installed, evaporation and drift deducted. Without the deduction the
+fee would apply to the whole make-up water. The columns are added when a year file is loaded
+(`year_report.load_rows`, `water_balance.add_columns`), so existing year files need no new run;
+`python -m cooling_tower.water_balance [year file]` prints the annual balance. New column `m_dot_c` (circulating
+water) in `control_point`; older files use 1 kg/s.
+
+Full year (file of 2026-11-24, KF 2.19), per module: evaporation 522.6 m^3, drift 6.3 m^3, blowdown 432.2 m^3,
+make-up 961.1 m^3 (1.84 x evaporation), wastewater 432.2 m^3; water cost 1768 EUR/a, wastewater fee 873 EUR/a,
+together 2641 EUR/a.
+Smallest hourly evaporation 56 kg/h, so the blowdown is never clipped. Make-up per month 71-87 m^3.
+
 ## Pressure drop (`pressure_drop.py`)
 
 Forced draft: fan at the bottom, blowing into a plenum below the fill; the fan has to provide the total pressure drop
@@ -134,7 +405,11 @@ Not used: Kloppers (D.10)-(D.12) (round towers with an open inlet around the cir
 (D.13)/(D.14) (induced-draft rectangular towers), (D.15) (supports of a tower shell), (D.8)/(D.9) (rain zone).
 
 Properties: humid air after Kröger App. A (density A.3.1, viscosity A.1.3/A.2.3/A.3.3, `moist_air.rho_av`,
-`mu_av`), as in Kloppers' examples. Supersaturated air: the gas holds Y_sat(T_L), the mist adds mass but no volume.
+`mu_av`), as in Kloppers' examples. Supersaturated air: the gas holds Y_sat(T_L); the mist (Y - Y_sat) is neglected
+in mass flow and density, as in Kloppers' dissertation, App. I, pp. I.6-I.7 (rho_av from Eq. A.3.1 at the saturated
+state, m_av = m_a (1 + w_sa)). Decision 2026-11-24, instead of the former own assumption "mist adds mass but no
+volume" (homogeneous model, VDI-Wärmeatlas H3.3 Eq. 3); difference < 1 %, none at the design point (not
+supersaturated).
 Fan power P_F = V_F Delta_p / eta_F, V_F at the fan (inlet air), eta_F = 0.7 (as in the predecessor's code).
 
 Validation against Kloppers App. J (= Kröger Vol. 2, pp. 207-223): rho_av, mu_av, the conversions K_fsfi, K_wdfi,
@@ -146,6 +421,50 @@ Example (37 -> 25 °C, L/G = 1, G_W = G_L = 3 kg/(m^2 s), L_fi = 1.2 m, A_F = A_
 Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, exit 4.5 Pa, the rest 1-2 Pa each.
 
 ## Change log
+
+**2026-11-27 (2)**
+- `water_balance.WASTEWATER_EUR_PER_M3` 0 -> 2.02 EUR/m^3 (Munich, on the blowdown, Zwischenzähler deduction § 7
+  EAS); docstring, Excel info and docs updated.
+
+**2026-11-27**
+- `water_balance.EC_TO_TDS` 0.5 -> 0.7 (Kölle 2017, Sec. 3.10.2, after Sontheimer et al. 1980): KF 3.07 -> 2.19,
+  make-up 775 -> 961 m^3/a per module; docstring, test, Excel info and docs updated.
+
+**2026-11-25 (2)**
+- New `water_balance.py`: drift, blowdown, make-up, wastewater, water cost (section "Water balance"); KF = 850/277 (factor 0.5, replaced 2026-11-27),
+  drift 0.02 %, wastewater fee 0 for now.
+- `evaluate.control_point`: new column `m_dot_c`; `evaluate.__main__` prints the water balance.
+- `year_report.py`: water columns in the monthly table, panel (b) as make-up water, Excel cost column with price inputs.
+- 3 tests (71 in total).
+
+**2026-11-25**
+- New `year_report.py`: monthly table and figure of a year run, called by `evaluate.py`; test (68 in total).
+- `year_report.py`: Excel export (`write_excel`); `openpyxl` added to requirements.txt.
+- Full-year results documented (section "Full year").
+
+**2026-11-24 (3)**
+- `evaluate.py` building block 5: `year`, `annual_summary`, `__main__` (year run with stride, CSV in output/);
+  `hand_design.design_tower`; 3 tests (67 in total).
+
+**2026-11-24 (2)**
+- `evaluate.py` building block 4: `control_point`, `Tower.path`; constants TARGET_TOL, N_INTERVALS_OPERATION = 10,
+  XTOL_AIR_REL; 6 tests (64 in total). Pump power left open (NaN).
+
+**2026-11-24**
+- `pressure_drop.air_state`: mist of supersaturated air neglected in mass flow and density (m_av = m_L (1 + Y_sat),
+  rho = rho_av(T_L, Y_sat)), as in Kloppers App. I, pp. I.6-I.7; test `test_air_state_mist_neglected` (58 tests).
+
+**2026-11-22**
+- Hand design and design point recomputed with CoolProp (`hand_design.py`): agrees in the fourth digit.
+- `evaluate.py`: `Tower`, building block 2 (`air_flow_for_target`) and 3 (`rate`, `T_W_o_limit`); decisions A-D on
+  operation; 7 tests (57 in total).
+
+**2026-11-20**
+- Design point Munich after VDI N4 6.1 (real hour 2026-08-28 10 UTC) and first hand design at 3 m/s (sections above).
+- Decisions: film fill only, Poppe only (no Merkel fill data, no Merkel-Merkel sizing), air velocity 3 m/s (VDI N4
+  3.1.5); literature search on further fill data documented ("Data situation").
+- `pressure_drop.K_fill`: mean mass velocity written as (G_av,i + G_av,o)/2 (same value).
+- New `hand_design.py`: design point (VDI 10-day rule) and hand design with CoolProp.
 
 **2026-11-18**
 - New `pressure_drop.py`: loss coefficients of all components (table above), conversion (D.5), total pressure drop
@@ -166,17 +485,35 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 
 ## Open points
 
-- [ ] Design ambient: wet-bulb percentile for Munich (ASHRAE 0.4 % or 1 %), cross-check with the climate year
+- [x] Design ambient: VDI 10-day rule, real hour 2026-08-28 10 UTC -- 2026-11-20, confirmed with CoolProp 2026-11-22
+- [x] Repeat the hand design with CoolProp (`hand_design.py`) -- 2026-11-22
+- [ ] Clarify with the supervisor: air velocity as a design variable (2.5-3.5 m/s, VDI N4 3.1.5) and whether
+  extrapolation of the fill correlation is allowed
+- [x] `evaluate.py`: building block 4 (control_point) -- 2026-11-24
+- [x] `evaluate.py`: building block 5 (year loop, annual summary) -- 2026-11-24
+- [x] Run the full year with CoolProp and check the results -- 2026-11-24
+- [ ] Pump power: delivery head (fill height, water distribution, piping; e.g. Kloppers App. U, Eq. U.3); P_pump is
+  NaN until then
+- [ ] Frost operation (decision C) and fan heating of the air (decision D)
 - [x] Equations for supersaturated air (Kröger 2004, Eqs. 4.2.18, 4.2.33-4.2.36; Kloppers App. B) -- 2026-11-17
 - [ ] Outlet of the tower really open (no outlet shell)? Fan diameter / plenum geometry (`geometry.py`)
-- [ ] Fit of the fill correlation Me/L_fi = c1 G_W^c2 G_L^c3 L_fi^c4 (T_W,in^c5) to the 54 re-evaluated tests (`fill.py`)
-- [ ] Poppe loss-coefficient correlation of the fill (Kloppers dissertation, App. R-T)
+- [x] Fit of the fill correlation to the 54 re-evaluated tests (`fill.py`), without temperature term
+- [x] Loss coefficient of the fill: Kloppers T.4 (K_P only 0.3 % below K_M) -- 2026-11-18
 - [ ] Common capital-cost basis for all three systems
-- [ ] Wastewater fee for the blowdown; bleed-off of the pad (ASHRAE Ch. 41)
-- [ ] Drift fraction and cycles of concentration (justify the values)
+- [x] Wastewater fee: 2.02 EUR/m^3 on the blowdown (variant b, deduction § 7 EAS) -- 2026-11-27
+- [ ] Fair water comparison with the hybrid cooler: same fee rule for the pad water (predecessor: fee 0;
+  evaporated pad water deducted like here?), bleed-off of the pad (ASHRAE Ch. 41)
+- [x] Drift fraction (Perry's Eq. 12-20) and cycles of concentration (VDI N4 Gl. 50, SWM analysis) -- 2026-11-25;
+  conversion factor EC -> residue on evaporation 0.7 (Kölle 2017) -- 2026-11-27
 
 ## Sources
 
 Kloppers & Kröger 2005 (IJHMT 48, 765-777; J. Eng. Gas Turbines Power 127, 1-7); Kloppers, dissertation, Stellenbosch
-2003; VDI-Wärmeatlas 2019, N4 (Erens, Reuter); Perry's Chemical Engineers' Handbook 2019, Sec. 12; Rubio-Castro et al.
-2011 (Appl. Therm. Eng. 31, 3615-3628); Picardo & Variyar 2012 (Energy Convers. Manag. 57, 167-172); Kröger 2004.
+2003; VDI-Wärmeatlas 2019, N4 (Erens, Reuter); Perry's Chemical Engineers' Handbook 2019, Sec. 12; Hensley, Cooling Tower Fundamentals (SPX); SWM
+Trinkwasseranalyse München; Kölle, Wasseranalysen - richtig beurteilt, 4th ed., Wiley-VCH 2017 (citing Sontheimer
+et al. 1980); Standard Methods 2510 (APHA), cited after US EPA, 5.9 Conductivity; Bergemann 2005 (Wassergütestelle
+Elbe); Landeshauptstadt München, Münchner Stadtentwässerung: FAQ Schmutzwassergebühr, Entwässerungsabgabensatzung (EAS)
+§ 7, Merkblatt Mobile Standrohre (Stand 11/2025); Rubio-Castro et al.
+2011 (Appl. Therm. Eng. 31, 3615-3628); Picardo & Variyar 2012 (Energy Convers. Manag. 57, 167-172); Kröger 2004; Vitkovic 2017 (MCM'17, HTFF 136);
+Dvořák & Nožička 2014 (EPJ Web Conf. 67); Reuter & Kröger 2009 (R&D J. SAIMechE 25); Ruiz et al. 2022 (Appl. Therm.
+Eng. 206, 118065).

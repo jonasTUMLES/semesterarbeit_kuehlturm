@@ -6,6 +6,7 @@ numpy>=2.5.3
 scipy>=1.18.1        # NTU table mode (bicubic interpolation of P(NTU, R)), annual benchmark
 matplotlib>=3.11.2   # all figures
 seaborn>=0.13.2      # figure styles (src/plot_style.py)
+openpyxl>=3.1        # Excel export of the cooling-tower year report (cooling_tower/year_report.py)
 
 # GUI only (streamlit run gui.py)
 streamlit>=1.65.0

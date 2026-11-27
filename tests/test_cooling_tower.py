@@ -29,6 +29,7 @@ Planned (poppe.py):
   - the predecessor's tests (tests/test_solvers_golden.py etc.) must keep passing unchanged
 """
 
+import math
 import warnings
 
 import numpy as np
@@ -500,8 +501,296 @@ def test_tower_pressure_drop_consistency():
     assert pd_.fan_power(res) == pytest.approx(res.V_F * res.dp / 0.7)
 
 
+def test_air_state_mist_neglected():
+    # supersaturated air: mist neglected in mass flow and density as in Kloppers App. I (pp. I.6-I.7);
+    # unsaturated air: all water is vapour
+    from cooling_tower import pressure_drop as pd_
+    Y_sat_fn = pp.saturation_function('kroeger')
+    T_L, p = 30.0, P_MUC
+    Y_sat = Y_sat_fn(T_L, p)
+    s = pd_.air_state(10.0, T_L, Y_sat + 0.003, p, Y_sat_fn)
+    assert s.m_av == pytest.approx(10.0 * (1.0 + Y_sat), rel=1e-12)
+    assert s.rho == pytest.approx(ma.rho_av(T_L, Y_sat, p), rel=1e-12)
+    u = pd_.air_state(10.0, T_L, 0.012, p, Y_sat_fn)
+    assert u.m_av == pytest.approx(10.0 * 1.012, rel=1e-12)
+    assert u.rho == pytest.approx(ma.rho_av(T_L, 0.012, p), rel=1e-12)
+
+
 def test_tower_pressure_drop_fan_inlet_sensitivity():
     pd_, _, res = _tower_case()
     _, _, res_sharp = _tower_case(zeta_inlet=pd_.ZETA_INLET_SHARP)
     assert res_sharp.K['fan inlet'] == pytest.approx(10.0 * res.K['fan inlet'])
     assert res_sharp.dp > res.dp
+
+
+# =============================================================================
+# evaluate.py -- operation of a designed tower (building blocks 2 and 3)
+# =============================================================================
+
+# design hour Munich (2026-08-28 10 UTC, docs/cooling-tower.md) and a tower close to the hand design at 3 m/s
+# (sweep row m_W/m_L = 0.85: A_fr = 0.3718 m^2 per kg/s water, fill about 1.18 m, inside the tested range).
+# Kröger properties, so the tests need no CoolProp.
+AMB_DESIGN = dict(T_L=29.2, Y=0.012767, p=94950.0)
+AMB_HOT = dict(T_L=22.8, Y=0.016936, p=95640.0)       # highest wet bulb of the year, 2026-08-01 18 UTC (21.7 °C)
+AMB_WINTER = dict(T_L=-15.0, Y=0.0009, p=95500.0)
+M_L_DESIGN = 1.0 / 0.85
+SAT = dict(saturation='kroeger')
+
+
+def _design_tower():
+    # fill height chosen so that the fill provides exactly the Me the design point requires -> the design point is
+    # a root of both problems (air flow for 25 °C, and the rating at the design air flow)
+    from cooling_tower import evaluate as ev, fill
+    corr = fill.FillCorrelation(1.188165, -0.418096, 0.712917, -0.278129, (2.687, 6.831), (1.181, 4.186),
+                                (0.6, 1.2), 'own Poppe fit')
+    A_fr = 0.3718
+    r = pp.design(37.0, 25.0, 1.0, M_L_DESIGN, AMB_DESIGN['T_L'], AMB_DESIGN['Y'], AMB_DESIGN['p'], **SAT)
+    L_fi = corr.fill_height(r.Me, 1.0 / A_fr, M_L_DESIGN / A_fr)
+    return ev, ev.Tower(A_fr=A_fr, L_fi=L_fi, m_dot_W=1.0, m_dot_L_design=M_L_DESIGN, fill=corr)
+
+
+def test_air_flow_for_target_reproduces_design():
+    ev, tower = _design_tower()
+    m_dot_L, r = ev.air_flow_for_target(tower, 37.0, 25.0, **AMB_DESIGN, m_dot_L_hi=1.2 * M_L_DESIGN, **SAT)
+    assert m_dot_L == pytest.approx(M_L_DESIGN, rel=1e-4)
+    assert r.Me == pytest.approx(tower.Me_fill(m_dot_L), rel=1e-6)          # required Me = provided Me
+
+
+def test_rate_reproduces_design():
+    ev, tower = _design_tower()
+    T_W_o, r = ev.rate(tower, M_L_DESIGN, 37.0, **AMB_DESIGN, **SAT)
+    assert T_W_o == pytest.approx(25.0, abs=2e-3)
+    assert r.Me == pytest.approx(tower.Me_fill(M_L_DESIGN), rel=1e-3)
+
+
+def test_rate_is_inverse_of_air_flow_for_target():
+    # a cooler hour: the air flow found for 25 °C must give 25 °C back in the rating
+    ev, tower = _design_tower()
+    amb = dict(T_L=24.0, Y=0.0110, p=95500.0)
+    m_dot_L, _ = ev.air_flow_for_target(tower, 37.0, 25.0, **amb, **SAT)
+    assert tower.m_dot_L_min < m_dot_L < M_L_DESIGN
+    T_W_o, _ = ev.rate(tower, m_dot_L, 37.0, **amb, **SAT)
+    assert T_W_o == pytest.approx(25.0, abs=2e-3)
+
+
+def test_rate_more_air_colder_water():
+    ev, tower = _design_tower()
+    T = [ev.rate(tower, f * M_L_DESIGN, 37.0, **AMB_DESIGN, **SAT)[0] for f in (0.6, 0.8, 1.0)]
+    assert T[0] > T[1] > T[2]
+    assert T[2] > ev.T_W_o_limit(**AMB_DESIGN, **SAT)                       # never below the wet-bulb limit
+
+
+def test_hot_hour_target_missed():
+    # wet bulb 21.7 °C > design 20.6 °C: full air flow is not enough, the rating gives the water outlet above 25 °C
+    ev, tower = _design_tower()
+    with pytest.raises(ev.NotBracketed) as info:
+        ev.air_flow_for_target(tower, 37.0, 25.0, **AMB_HOT, **SAT)
+    assert info.value.side == 'high'
+    T_W_o, _ = ev.rate(tower, M_L_DESIGN, 37.0, **AMB_HOT, **SAT)
+    assert 25.0 < T_W_o < 27.0
+
+
+def test_winter_overcooling():
+    # -15 °C: already the smallest air flow (lower end of the tested G_L) cools below 25 °C (decision B: accepted).
+    # Only in cold hours: at m_dot_L_min the water-to-air ratio is about 2.3 and the air heats up close to the water
+    # temperature at the top -- around -7 °C ambient the smallest air flow just reaches 25 °C (Kröger properties).
+    ev, tower = _design_tower()
+    assert tower.m_dot_L_min == pytest.approx(1.181 * 0.3718)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')                                     # Kröger range warnings below 0 °C
+        with pytest.raises(ev.NotBracketed) as info:
+            ev.air_flow_for_target(tower, 37.0, 25.0, **AMB_WINTER, **SAT)
+        T_W_o, _ = ev.rate(tower, tower.m_dot_L_min, 37.0, **AMB_WINTER, **SAT)
+    assert info.value.side == 'low'
+    assert 20.0 < T_W_o < 25.0
+
+
+def test_T_W_o_limit_close_to_wet_bulb():
+    # h''(T*) = h_L,i lies slightly BELOW the wet bulb (20.59 °C at the design hour, Kröger): at the wet bulb the
+    # saturated air also holds the enthalpy of the evaporated water, h''(T_wb) = h_L,i + (Y_sat - Y) c_pW T_wb
+    ev, _ = _design_tower()
+    T_star = ev.T_W_o_limit(**AMB_DESIGN, **SAT)
+    assert 20.59 - 0.2 < T_star <= 20.59
+
+
+# --- building block 4: control_point (one hour) ---
+
+def _design_tower_with_path():
+    import dataclasses
+    from cooling_tower import pressure_drop as pd_
+    ev, tower = _design_tower()
+    return ev, dataclasses.replace(tower, path=pd_.FlowPath(A_fr=tower.A_fr, A_F=0.4 * tower.A_fr))
+
+
+def test_n_intervals_operation_converged():
+    # 10 RK4 intervals in operation: Me within 1e-4 (rel.) of 20 intervals, at the design hour and a cold hour
+    for args in ((37.0, 25.0, 1.0, M_L_DESIGN, 29.2, 0.012767, 94950.0), (37.0, 24.2, 1.0, 0.44, -15.0, 0.0009, 95500.0)):
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            Me10 = pp.design(*args, n_intervals=10, **SAT).Me
+            Me20 = pp.design(*args, n_intervals=20, **SAT).Me
+        assert Me10 == pytest.approx(Me20, rel=1e-4)
+
+
+def test_control_point_needs_flow_path():
+    ev, tower = _design_tower()
+    with pytest.raises(ValueError):
+        ev.control_point(tower, **AMB_DESIGN, **SAT)
+
+
+def test_control_point_design_hour():
+    # the design hour needs the full design air flow and reaches 25 °C; energy balance air side = water side
+    ev, tower = _design_tower_with_path()
+    row = ev.control_point(tower, **AMB_DESIGN, **SAT)
+    assert row['target_met'] and not row['limited'] and not row['freeze']
+    assert row['T_c_o'] == pytest.approx(25.0, abs=ev.TARGET_TOL)
+    assert row['load'] == pytest.approx(1.0, abs=1e-3)
+    assert row['v_fill'] == pytest.approx(3.0, rel=0.02)                  # tower built for about 3 m/s
+    assert 100.0 < row['Delta_p_a'] < 250.0 and row['P_fan'] > 0.0 and math.isnan(row['P_pump'])
+    # Q = m_L (h_L,o - h_L,i) = water side with evaporation, m_W,i c_pW T_W,i - m_W,o c_pW T_W,o (VDI N4 Gl. 17)
+    r = pp.design(37.0, row['T_c_o'], 1.0, row['m_dot_a'], AMB_DESIGN['T_L'], AMB_DESIGN['Y'], AMB_DESIGN['p'],
+                  n_intervals=ev.N_INTERVALS_OPERATION, **SAT)
+    Q_water = 4180.0 * (1.0 * 37.0 - r.m_dot_W_o * row['T_c_o'])
+    assert row['Q_kW'] * 1e3 == pytest.approx(Q_water, rel=5e-3)
+
+
+def test_control_point_cooler_hour_part_load():
+    ev, tower = _design_tower_with_path()
+    design = ev.control_point(tower, **AMB_DESIGN, **SAT)
+    row = ev.control_point(tower, T_L=24.0, Y=0.0110, p=95500.0, **SAT)
+    assert row['regime'] == 'controlled' and row['target_met']
+    assert row['T_c_o'] == 25.0
+    assert tower.m_dot_L_min < row['m_dot_a'] < tower.m_dot_L_design
+    assert row['v_fill'] < design['v_fill'] and row['P_fan'] < design['P_fan']
+
+
+def test_control_point_hot_hour_limited():
+    ev, tower = _design_tower_with_path()
+    row = ev.control_point(tower, **AMB_HOT, **SAT)
+    assert row['regime'] == 'full_air' and row['limited'] and not row['target_met']
+    assert row['load'] == pytest.approx(1.0)
+    assert 25.0 < row['T_c_o'] < 27.0
+
+
+def test_control_point_winter_overcooling_and_frost_flag():
+    ev, tower = _design_tower_with_path()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        row = ev.control_point(tower, **AMB_WINTER, **SAT)
+    assert row['regime'] == 'min_air' and row['target_met'] and row['freeze']
+    assert row['m_dot_a'] == pytest.approx(tower.m_dot_L_min)
+    assert 20.0 < row['T_c_o'] < 25.0
+    assert row['fill_in_range']
+
+
+# --- building block 5: year loop and annual summary ---
+
+def test_year_three_hours_and_summary():
+    # three hours (design hour, a mild and a cold hour) through year() and annual_summary(); inlet humidity with
+    # CoolProp as in the predecessor's weather loop
+    import pandas as pd
+    ev, tower = _design_tower_with_path()
+    df = pd.DataFrame({'T_air_C': [29.2, 10.0, -5.0], 'phi_percent': [46.9, 70.0, 80.0],
+                       'p_Pa': [94950.0, 95500.0, 95500.0]},
+                      index=pd.to_datetime(['2026-08-28 10:00', '2026-04-01 12:00', '2026-01-15 06:00']))
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        rows = ev.year(tower, df, **SAT)
+    assert len(rows) == 3 and (rows['error'] == '').all()
+    assert rows['target_met'].all() and rows['freeze'].tolist() == [False, False, True]
+    s = ev.annual_summary(rows, hours_per_row=2.0)
+    assert s['hours'] == 6.0 and s['h_target_met'] == 6.0 and s['h_freeze'] == 2.0 and s['h_error'] == 0.0
+    assert s['E_fan_kWh'] == pytest.approx(rows['P_fan'].sum() * 2.0 / 1e3)
+    assert s['water_evap_m3'] == pytest.approx(rows['m_dot_ev'].sum() * 3600 * 2.0 / 1e3)
+    assert math.isnan(s['E_pump_kWh'])                                     # pump power still open
+
+
+def test_annual_summary_counts_failed_hours():
+    import pandas as pd
+    from cooling_tower import evaluate as ev
+    ok = dict(P_fan=100.0, P_pump=math.nan, Q_kW=50.0, m_dot_ev=0.02, target_met=True, limited=False,
+              regime='controlled', freeze=False, fill_in_range=True, load=0.5, T_c_o=25.0, error='')
+    rows = pd.DataFrame([ok, ok, dict(error='PoppeError: test')])
+    s = ev.annual_summary(rows)
+    assert s['hours'] == 3 and s['h_error'] == 1 and s['h_target_met'] == 2
+    assert s['E_fan_kWh'] == pytest.approx(0.2)
+
+
+def test_design_tower_hand_design():
+    # the tower of the hand design at the design hour (CoolProp, own fill correlation): 1.2 m, about 0.369 m^2
+    from cooling_tower import fill, hand_design
+    if not fill.DATA_POPPE.exists():
+        pytest.skip("data/kloppers2003_film_fill_poppe.csv missing (python -m cooling_tower.fill_evaluation)")
+    dp = dict(T_L=29.2, phi=0.469, p=94950.0, Y=ma.Y_inlet(29.2, 0.469, 94950.0))
+    tower = hand_design.design_tower(1.2, dp)
+    assert tower.L_fi == 1.2
+    assert tower.A_fr == pytest.approx(0.3687, rel=2e-3)
+    assert tower.m_dot_L_design == pytest.approx(1.1664, rel=2e-3)
+    assert tower.path.A_F == pytest.approx(0.4 * tower.A_fr)
+
+
+def test_year_report_monthly_table():
+    # two hours in January and one in July, stride 2: sums scaled with 2 h per row, the year row sums the months
+    import pandas as pd
+    from cooling_tower import year_report as yr
+    base = dict(T_a_amb=0.0, load=0.5, P_fan=100.0, m_dot_ev=0.02, Q_kW=50.0, limited=False, regime='controlled',
+                freeze=False, T_c_o=25.0, error='')
+    rows = pd.DataFrame([base, base, {**base, 'T_a_amb': 20.0, 'P_fan': 200.0, 'limited': True, 'T_c_o': 25.5}],
+                        index=pd.to_datetime(['2026-01-01 00:00', '2026-01-01 02:00', '2026-07-01 00:00']))
+    rows.index.name = 'utc'
+    t = yr.monthly_table(rows)
+    assert yr.hours_per_row(rows) == 2.0
+    assert list(t.index) == ['Jan', 'Jul', 'Jahr']
+    assert t.loc['Jan', 'E_fan_kWh'] == pytest.approx(0.4) and t.loc['Jul', 'E_fan_kWh'] == pytest.approx(0.4)
+    assert t.loc['Jahr', 'E_fan_kWh'] == pytest.approx(0.8) and t.loc['Jahr', 'hours'] == 6.0
+    assert t.loc['Jahr', 'water_evap_m3'] == pytest.approx(3 * 0.02 * 3600 * 2 / 1e3)
+    assert t.loc['Jul', 'h_limited'] == 2.0 and t.loc['Jahr', 'T_c_o_max_C'] == 25.5
+    assert t.loc['Jahr', 'E_fan_share_pct'] == pytest.approx(100.0)
+    # water columns are added by monthly_table (default KF, drift 0.02 % of 1 kg/s)
+    assert t.loc['Jahr', 'water_makeup_m3'] == pytest.approx(t.loc['Jahr', 'water_evap_m3']
+                                                             + t.loc['Jahr', 'water_drift_m3']
+                                                             + t.loc['Jahr', 'water_blowdown_m3'])
+
+
+# =============================================================================
+# water_balance.py: drift, blowdown, make-up (Perry's Eqs. 12-18/12-20/12-22, VDI N4 p. 1956)
+# =============================================================================
+
+def test_water_balance_cycles_of_concentration():
+    # user's inputs: TDS_max 850 ppm, make-up 554 µS/cm * 0.7 mg/L per µS/cm (Kölle 2017) -> KF = 850 / (0.7 * 554)
+    from cooling_tower import water_balance as wb
+    assert wb.tds_from_ec(1000.0) == pytest.approx(700.0)    # Kölle: 1000 µS/cm correlate with 700 mg/l
+    assert wb.KF_DEFAULT == pytest.approx(850.0 / (0.7 * 554.0))
+    assert wb.cycles_of_concentration(850.0, 0.55 * 554.0) == pytest.approx(850.0 / (0.55 * 554.0))
+    with pytest.raises(ValueError):
+        wb.cycles_of_concentration(850.0, 900.0)              # make-up water already above the limit
+
+
+def test_water_balance_blowdown_and_makeup():
+    # B = E/(KF-1) - D; then M = E + D + B = E KF/(KF-1), independent of the drift (Perry's 12-18 with 12-22)
+    from cooling_tower import water_balance as wb
+    E, KF = 0.02, 3.0
+    D = wb.drift(1.0)
+    assert D == pytest.approx(2.0e-4)
+    B = wb.blowdown(E, D, KF)
+    assert B == pytest.approx(0.01 - 2.0e-4)
+    assert E + D + B == pytest.approx(E * KF / (KF - 1.0))
+    assert wb.blowdown(1.0e-4, D, KF) == 0.0                  # drift alone removes enough salt: no blowdown
+
+
+def test_water_balance_year_columns_and_summary():
+    # three hours, stride 2: one failed hour is left out; volumes with 1000 kg/m^3; costs = make-up * price
+    import pandas as pd
+    from cooling_tower import water_balance as wb
+    rows = pd.DataFrame(dict(m_dot_ev=[0.02, 0.01, math.nan], m_dot_c=[1.0, 1.0, 1.0], error=['', '', 'failed']))
+    r = wb.add_columns(rows, KF=3.0)
+    assert r['m_dot_mu'].iloc[0] == pytest.approx(0.02 * 1.5) and r['m_dot_ww'].iloc[1] == r['m_dot_bd'].iloc[1]
+    assert math.isnan(r['m_dot_mu'].iloc[2]) and not r['bd_clipped'].any()
+    s = wb.annual_summary(rows, hours_per_row=2.0, KF=3.0, water_eur_per_m3=2.0, wastewater_eur_per_m3=1.0)
+    to_m3 = 3600.0 * 2.0 / 1e3
+    assert s['water_evap_m3'] == pytest.approx(0.03 * to_m3)
+    assert s['water_makeup_m3'] == pytest.approx(0.045 * to_m3)
+    assert s['water_drift_m3'] == pytest.approx(4.0e-4 * to_m3)
+    assert s['makeup_per_evap'] == pytest.approx(1.5)
+    assert s['cost_water_eur'] == pytest.approx(2.0 * s['water_makeup_m3'])
+    assert s['cost_wastewater_eur'] == pytest.approx(s['water_blowdown_m3'])

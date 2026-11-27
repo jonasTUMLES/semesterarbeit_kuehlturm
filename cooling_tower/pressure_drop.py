@@ -6,7 +6,8 @@ component losses are referred to the mean velocity in the fill and added, K_tot 
 Delta_p = K_tot rho_fill v_fill^2 / 2 (Gl. 41); the static pressure rise of the fan balances Delta_p (Sec. 6.4).
 
 Reference state = mean conditions in the fill (Kloppers, dissertation, App. D):
-  m_av,i = m_L (1 + Y_i) below, m_av,o = m_L (1 + Y_o) above the fill (humid air, incl. mist); G_av = m_av / A_fr
+  m_av,i = m_L (1 + Y_i) below, m_av,o = m_L (1 + Y_o) above the fill (humid air; for supersaturated air with
+  Y_sat instead of Y, see below); G_av = m_av / A_fr
   G_av,m = (G_av,i + G_av,o)/2,  1/rho_av,m = 0.5 (1/rho_av,i + 1/rho_av,o)
 Conversion of a coefficient K given for (rho, m_av, A) to the fill, Kloppers Eq. (D.5) -- the exact form of the VDI
 conversion (Sec. 6.3), also with the changes of density and mass flow:
@@ -38,8 +39,10 @@ Not used: Kloppers (D.10)-(D.14) (inlet of towers with an open inlet around the 
 d_i = 80-120 m, resp. induced-draft rectangular towers), (D.15) (supports of a tower shell), (D.8)/(D.9) (rain zone).
 
 Properties: density and viscosity of humid air after Kröger App. A (moist_air.rho_av, mu_av), as in Kloppers'
-examples. Supersaturated outlet air (mist): the gas phase holds Y_sat(T_L), the mist adds mass but no volume,
-rho = rho_av(T_L, Y_sat) (1 + Y)/(1 + Y_sat) (own assumption, consistent with G_av incl. mist).
+examples. Supersaturated air (Y > Y_sat(T_L)): the excess is mist (Kröger Eq. 4.2.18, Kloppers Eq. B.33); the mist
+is neglected in mass flow and density, as in Kloppers' dissertation, App. I, pp. I.6-I.7 (supersaturated air above the
+fill: rho_av from Eq. A.3.1 at the saturated state, m_av = m_a (1 + w_sa)): m_av = m_L (1 + Y_sat), rho = rho_av(T_L,
+Y_sat). The mist is about Y - Y_sat < 1 % of the mass flow. (The Poppe integration keeps the mist in the enthalpy.)
 
 Fan power: P_F = V_F Delta_p / eta_F with the volume flow at the fan V_F = m_av,i / rho_av,i (cold inlet air) and
 eta_F = 0.7 as in the predecessor's economics.calc_fan_power (Towler, Chemical Engineering Design, Sec. 19.16).
@@ -101,7 +104,7 @@ def K_fdm1_kloppers(G_W: float, G_L: float, L_fi: float) -> float:
 def K_fill(K_fdm: float, G_av_i: float, rho_i: float, G_av_o: float, rho_o: float) -> float:
     """Fill loss coefficient in the tower, with the momentum change of the air, Kloppers (D.19), referred to the mean
     fill state: K_fi = K_fdm + (G_av,o^2/rho_o - G_av,i^2/rho_i) / (G_av,m^2/rho_m)."""
-    G_m = 0.5 * (G_av_i + G_av_o)
+    G_m = (G_av_i + G_av_o) / 2
     rho_m = 2.0 / (1.0 / rho_i + 1.0 / rho_o)
     return K_fdm + (G_av_o**2 / rho_o - G_av_i**2 / rho_i) / (G_m**2 / rho_m)
 
@@ -123,18 +126,18 @@ def K_drift_eliminator(m_av: float, mu_av: float, A_fr: float, coeff: tuple = DR
 
 @dataclass(frozen=True)
 class AirState:
-    """Humid air at one cross-section: m_av incl. mist [kg/s], rho [kg/m^3], mu [kg/(m s)]."""
+    """Humid air at one cross-section: m_av [kg/s] (dry air + vapour, mist neglected), rho [kg/m^3], mu [kg/(m s)]."""
     m_av: float
     rho: float
     mu: float
 
 
 def air_state(m_dot_L: float, T_L: float, Y: float, p: float, Y_sat_fn) -> AirState:
-    """Mass flow, density and viscosity of humid air with water content Y (vapour + mist). If Y exceeds the
-    saturation humidity at T_L, the gas holds Y_sat and the mist adds mass but (practically) no volume."""
+    """Mass flow, density and viscosity of humid air with water content Y [kg/kg dry air]. If Y exceeds the saturation
+    humidity at T_L, the gas holds Y_sat and the excess (mist) is neglected in mass flow and density, as in Kloppers'
+    dissertation, App. I, pp. I.6-I.7: m_av = m_L (1 + Y_sat), rho = rho_av(T_L, Y_sat, p) (Kröger Eq. A.3.1)."""
     Y_v = min(Y, Y_sat_fn(T_L, p))
-    rho = ma.rho_av(T_L, Y_v, p) * (1.0 + Y) / (1.0 + Y_v)
-    return AirState(m_av=m_dot_L * (1.0 + Y), rho=rho, mu=ma.mu_av(T_L, Y_v))
+    return AirState(m_av=m_dot_L * (1.0 + Y_v), rho=ma.rho_av(T_L, Y_v, p), mu=ma.mu_av(T_L, Y_v))
 
 
 @dataclass(frozen=True)
