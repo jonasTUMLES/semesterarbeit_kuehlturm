@@ -109,10 +109,11 @@ def add_columns(rows: pd.DataFrame, KF: float = KF_DEFAULT, drift_fraction: floa
 def annual_summary(rows: pd.DataFrame, hours_per_row: float = 1.0, KF: float = KF_DEFAULT,
                    drift_fraction: float = DRIFT_FRACTION, water_eur_per_m3: float = WATER_EUR_PER_M3,
                    wastewater_eur_per_m3: float = WASTEWATER_EUR_PER_M3) -> pd.Series:
-    """Annual water balance [m^3] and water costs [EUR] per module; adds the water columns if missing (with KF and
-    drift_fraction). Failed hours (error != '') are left out, as in evaluate.annual_summary."""
-    if 'm_dot_mu' not in rows:
-        rows = add_columns(rows, KF=KF, drift_fraction=drift_fraction)
+    """Annual water balance [m^3] and water costs [EUR] per module. The water columns are always recomputed with KF
+    and drift_fraction (water columns already in rows are replaced), so the reported KF and drift are the ones the
+    volumes are computed with -- also for a sensitivity study on rows from year_report.load_rows. Failed hours
+    (error != '') are left out, as in evaluate.annual_summary."""
+    rows = add_columns(rows, KF=KF, drift_fraction=drift_fraction)
     ok = rows['error'].fillna('') == '' if 'error' in rows else pd.Series(True, index=rows.index)
     r = rows[ok]
     to_m3 = 3600.0 * hours_per_row / RHO_W

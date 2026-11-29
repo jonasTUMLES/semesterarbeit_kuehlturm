@@ -422,6 +422,10 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 
 ## Change log
 
+**2026-11-29**
+- `water_balance.annual_summary` always recomputes the water columns with its KF and drift fraction (before, columns
+  already in the rows were used and the arguments only reported -- a trap for sensitivity studies); 1 test (72).
+
 **2026-11-27 (2)**
 - `water_balance.WASTEWATER_EUR_PER_M3` 0 -> 2.02 EUR/m^3 (Munich, on the blowdown, Zwischenzähler deduction § 7
   EAS); docstring, Excel info and docs updated.

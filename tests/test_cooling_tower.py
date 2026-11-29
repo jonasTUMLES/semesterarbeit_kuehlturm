@@ -794,3 +794,17 @@ def test_water_balance_year_columns_and_summary():
     assert s['makeup_per_evap'] == pytest.approx(1.5)
     assert s['cost_water_eur'] == pytest.approx(2.0 * s['water_makeup_m3'])
     assert s['cost_wastewater_eur'] == pytest.approx(s['water_blowdown_m3'])
+
+
+def test_water_balance_summary_recomputes_columns():
+    # rows that already carry water columns (default KF, as from year_report.load_rows): a summary with another KF
+    # must use that KF, not the old columns
+    import pandas as pd
+    from cooling_tower import water_balance as wb
+    rows = wb.add_columns(pd.DataFrame(dict(m_dot_ev=[0.02, 0.01], m_dot_c=[1.0, 1.0], error=['', ''])))
+    s = wb.annual_summary(rows, KF=3.0, drift_fraction=0.0)
+    assert s['KF'] == 3.0
+    assert s['makeup_per_evap'] == pytest.approx(3.0 / 2.0)               # KF/(KF-1) with KF = 3, not 2.19
+    assert s['water_drift_m3'] == 0.0
+    s0 = wb.annual_summary(rows)                                           # defaults: same as the stored columns
+    assert s0['water_makeup_m3'] == pytest.approx(rows['m_dot_mu'].sum() * 3.6)
