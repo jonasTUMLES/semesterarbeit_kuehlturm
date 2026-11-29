@@ -31,8 +31,22 @@ neglected.
   4. year / annual_summary (building block 5): control_point for every (stride-th) hour of the climate year
      (src/inputs/weather.py of the predecessor), one row per hour; annual energy, water and hours per module.
 
-Pump power: open (delivery head not fixed yet), the column P_pump is NaN. Water: evaporation only (drift and blowdown
-follow with water_balance.py).
+Pump power (pump_power, decision 2026-11-29): the static lift of Kloppers (2003, App. U, Eq. U.3),
+P = m_W g (H_3 + L_fi + L_sp), extended by the nozzle pressure and divided by the pump efficiency:
+
+    P_pump = m_W [g (H_3 + L_fi + L_sp) + Delta_p_nozzle / rho_W] / eta_pump
+
+  Delta_p_nozzle = 35 kPa  Thacker (1997), Sec. 2.5, p. 13: injection pressure of cooling tower nozzles 25-90 kPa,
+                           35 kPa adequate for the atomisation without undue water loss (medium pressure nozzles of
+                           mechanical draught towers, 20-100 kPa, p. 1-2)
+  eta_pump = 0.9           as the predecessor (Towler 2022, Sec. 20.7); Nitsche (2020, Sec. 3.5.1, p. 192): same
+                           formula N = V H rho g / eta with eta of pump and motor (example there: 50 %)
+  H_3 = 0.5 m              FlowPath.H_3, preliminary (see pressure_drop.FlowPath)
+  L_sp = 0.15 m            FlowPath.L_sp, Kloppers' fill tests
+Pipe friction in riser and distribution is neglected for now. The pump runs with the constant water flow, so
+P_pump is the same in every hour. rho_W = 1000 kg/m^3 as the predecessor.
+
+Water: evaporation only (drift and blowdown in water_balance.py).
 
 Run:  python -m cooling_tower.evaluate [stride]   (tower of hand_design.design_tower; full year about 1 h with
 CoolProp, stride 4 about 15 min; result in output/cooling_tower_year_stride<n>.csv, output/ is git-ignored; then
@@ -57,6 +71,10 @@ from cooling_tower import pressure_drop as pdp
 from cooling_tower.fill import FillCorrelation
 
 INFEASIBLE = 1.0e6       # residual where poppe.design has no solution (would need "infinitely much" fill)
+G = 9.81                 # [m/s^2] as Nitsche 2020, Sec. 3.5.1
+RHO_W = 1000.0           # [kg/m^3] water density for the pump (as the predecessor)
+DP_NOZZLE = 35.0e3       # [Pa] nozzle pressure (Thacker 1997, p. 13)
+ETA_PUMP = 0.9           # [-] pump efficiency (predecessor, Towler 2022, Sec. 20.7)
 T_W_MIN = 0.01           # [°C] lowest water outlet temperature considered (liquid water)
 DT_TOP = 1.0e-3          # [K] upper end of the T_W_o search: T_W_i - DT_TOP (Me_req -> 0)
 TARGET_TOL = 0.01        # [K] target met if T_W_o <= target + TARGET_TOL; same value as comparison/config.TARGET_TOL
@@ -187,6 +205,20 @@ def rate(tower: Tower, m_dot_L: float, T_W_i: float, T_L: float, Y: float, p: fl
 # 4. Building block 4: one operating point (one hour)
 # =============================================================================
 
+def pump_head(tower: Tower, dp_nozzle: float = DP_NOZZLE) -> float:
+    """Delivery head of the tower [m water column]: static lift H_3 + L_fi + L_sp (Kloppers 2003, Eq. U.3) plus the
+    nozzle pressure as head, Delta_p_nozzle / (rho_W g). Pipe friction neglected."""
+    if tower.path is None:
+        raise ValueError("Tower.path (FlowPath) is needed for the heights H_3 and L_sp")
+    return tower.path.H_3 + tower.L_fi + tower.path.L_sp + dp_nozzle / (RHO_W * G)
+
+
+def pump_power(tower: Tower, dp_nozzle: float = DP_NOZZLE, eta: float = ETA_PUMP) -> float:
+    """Electric pump power [W] = m_W g H / eta (Nitsche 2020, Sec. 3.5.1, with V rho = m_W), H = pump_head.
+    Equal to m_W [g (H_3 + L_fi + L_sp) + Delta_p_nozzle / rho_W] / eta."""
+    return tower.m_dot_W * G * pump_head(tower, dp_nozzle) / eta
+
+
 def control_point(tower: Tower, T_L: float, Y: float, p: float, T_W_i: float = 37.0, T_W_target: float = 25.0,
                   saturation: str = 'coolprop', n_intervals: int = N_INTERVALS_OPERATION) -> dict:
     """One hour of operation at the ambient state T_L [°C], Y [kg/kg], p [Pa]: the fan runs the smallest air flow
@@ -199,7 +231,7 @@ def control_point(tower: Tower, T_L: float, Y: float, p: float, T_W_i: float = 3
       T_a_o, Y_a_o, supersat: air leaving the fill
       Q_kW        heat rejected to the air, m_dot_L (h_L,o - h_L,i) [kW] (air-side energy balance)
       m_dot_a     dry air flow [kg/s];  load = m_dot_a / m_dot_L_design;  V_dot_a = volume flow at the fan [m^3/s]
-      v_fill      mean air velocity in the fill [m/s];  Delta_p_a [Pa];  P_fan [W];  P_pump = NaN (open)
+      v_fill      mean air velocity in the fill [m/s];  Delta_p_a [Pa];  P_fan [W];  P_pump [W] (pump_power)
       m_dot_ev    evaporated water [kg/s];  Me (= Me_req = Me_fill)
       target_met  T_c_o <= T_W_target + TARGET_TOL;  limited = not target_met
       freeze      ambient below 0 °C or the fill would cool the water to T_W_MIN (decision C: flagged only)
@@ -236,7 +268,7 @@ def control_point(tower: Tower, T_L: float, Y: float, p: float, T_W_i: float = 3
     return dict(regime=regime, T_a_amb=T_L, Y_amb=Y, p=p, m_dot_c=tower.m_dot_W, T_c_i=T_W_i, T_c_o=T_W_o,
                 T_a_o=r.T_L_o, Y_a_o=r.Y_o, supersat=r.supersaturated,
                 Q_kW=Q / 1e3, m_dot_a=m_dot_L, load=m_dot_L / tower.m_dot_L_design, V_dot_a=dp.V_F,
-                v_fill=dp.v_fill, Delta_p_a=dp.dp, P_fan=pdp.fan_power(dp), P_pump=math.nan,
+                v_fill=dp.v_fill, Delta_p_a=dp.dp, P_fan=pdp.fan_power(dp), P_pump=pump_power(tower),
                 m_dot_ev=r.m_dot_ev, Me=r.Me,
                 target_met=target_met, limited=not target_met,
                 freeze=(T_L < 0.0) or water_frost, fill_in_range=fill_in_range)
@@ -275,7 +307,7 @@ def year(tower: Tower, df: pd.DataFrame | None = None, stride: int = 1, T_W_i: f
 def annual_summary(rows: pd.DataFrame, hours_per_row: float = 1.0) -> pd.Series:
     """Annual values per module from the rows of year(); hours_per_row = stride. Water = evaporation only, as volume
     with 1000 kg/m^3 (as the predecessor's operation.annual_summary); drift, blowdown and make-up water in
-    water_balance.annual_summary. E_pump is NaN while P_pump is open."""
+    water_balance.annual_summary. E_pump from P_pump (constant, pump_power); NaN for older rows without it."""
     h = hours_per_row
     ok = rows['error'] == ''
     r = rows[ok]

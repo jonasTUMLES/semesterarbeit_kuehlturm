@@ -82,6 +82,7 @@ def monthly_table(rows: pd.DataFrame, h: float | None = None) -> pd.DataFrame:
                 'P_fan_mean_W': g['P_fan'].mean(),
                 'P_fan_max_W': g['P_fan'].max(),
                 'E_fan_kWh': g['P_fan'].sum() * h / 1e3,
+                'E_pump_kWh': (g['P_pump'].sum(min_count=1) * h / 1e3) if 'P_pump' in g else math.nan,
                 'water_evap_m3': g['m_dot_ev'].sum() * 3600.0 * h / 1e3,
                 'water_drift_m3': g['m_dot_drift'].sum() * 3600.0 * h / 1e3,
                 'water_blowdown_m3': g['m_dot_bd'].sum() * 3600.0 * h / 1e3,
@@ -175,6 +176,7 @@ MONTH_COLUMNS = {
     'P_fan_mean_W':  ('Lüfterleistung, Mittel [W]', '0.0', 'wmean'),
     'P_fan_max_W':   ('Lüfterleistung, max. [W]', '0.0', 'max'),
     'E_fan_kWh':     ('Lüfterenergie [kWh]', '0.0', 'sum'),
+    'E_pump_kWh':    ('Pumpenenergie [kWh]', '0.0', 'sum'),
     'water_evap_m3': ('Verdunstung [m³]', '0.0', 'sum'),
     'water_drift_m3': ('Tropfenauswurf [m³]', '0.00', 'sum'),
     'water_blowdown_m3': ('Abschlämmung [m³]', '0.0', 'sum'),
@@ -200,7 +202,7 @@ HOUR_COLUMNS = {
     'm_dot_a': ('Luftstrom Ṁ_L (trocken) [kg/s]', '0.0000'), 'load': ('Auslastung Ṁ_L/Ṁ_L,Ausl. [–]', '0.000'),
     'V_dot_a': ('Volumenstrom am Lüfter [m³/s]', '0.000'), 'v_fill': ('Luftgeschw. in der Füllung [m/s]', '0.00'),
     'Delta_p_a': ('Druckverlust Δp [Pa]', '0.0'), 'P_fan': ('Lüfterleistung [W]', '0.0'),
-    'P_pump': ('Pumpenleistung [W] (offen)', '0.0'), 'm_dot_ev': ('Verdunstung [kg/s]', '0.000000'),
+    'P_pump': ('Pumpenleistung [W]', '0.0'), 'm_dot_ev': ('Verdunstung [kg/s]', '0.000000'),
     'Me': ('Merkelzahl Me [–]', '0.0000'), 'm_dot_c': ('Umlaufwasser Ṁ_W [kg/s]', '0.000'),
     'm_dot_drift': ('Tropfenauswurf [kg/s]', '0.000000'), 'm_dot_bd': ('Abschlämmung [kg/s]', '0.000000'),
     'm_dot_mu': ('Zusatzwasser [kg/s]', '0.000000'), 'm_dot_ww': ('Abwasser [kg/s]', '0.000000'),
@@ -228,7 +230,10 @@ INFO = [
                'unter der Monatstabelle (blau), Wasserpreis wie Lorin (SWM, netto, ab 1.7.2026), Schmutzwassergebühr '
                'München 2,02 €/m³ (MSE, ohne MwSt.) nur auf die Abschlämmung: Annahme Zwischenzähler, Abzug der '
                'verdunsteten Menge nach § 7 EAS. Ohne Abzug gilt die Gebühr für das gesamte Zusatzwasser.'),
-    ('Pumpe', 'Pumpenleistung noch offen (Förderhöhe nicht festgelegt), daher leer.'),
+    ('Pumpe', 'P_Pumpe = Ṁ_W · [g · (H_3 + L_fi + L_sp) + Δp_Düse/ρ_W] / η_Pumpe, konstant in jeder Stunde. '
+              'Statischer Hub nach Kloppers 2003 Gl. U.3, H_3 = 0,5 m (vorläufig), L_sp = 0,15 m; Düsendruck '
+              '35 kPa (Thacker 1997, S. 13); η_Pumpe = 0,9 wie Lorin; Formel nach Nitsche 2020, S. 192. '
+              'Rohrreibung vernachlässigt. Ältere Jahresdateien ohne Pumpenleistung: Spalte leer.'),
     ('Lüfter', 'P = V̇ Δp / 0,7; Lüfterfläche angenommen A_F = 0,4 A_fr.'),
 ]
 
@@ -258,7 +263,8 @@ def write_excel(rows: pd.DataFrame, table: pd.DataFrame, path: Path, source: str
     for i, (name, rec) in enumerate(months.iterrows(), start=first):
         ws.cell(i, 1, name)
         for c in MONTH_COLUMNS:
-            ws[f'{letter[c]}{i}'] = float(rec[c])
+            if not math.isnan(float(rec[c])):          # e.g. E_pump of older year files without P_pump
+                ws[f'{letter[c]}{i}'] = float(rec[c])
     ws.cell(year_row, 1, 'Jahr')
     hrs = f'{letter["hours"]}{first}:{letter["hours"]}{last}'
     for c, (_, _, how) in MONTH_COLUMNS.items():

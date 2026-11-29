@@ -6,7 +6,7 @@ mode, unsaturated and supersaturated air), `fill_evaluation.py`, `fill.py` and `
 (`tests/test_cooling_tower.py`); design point Munich and a first hand design done and confirmed with CoolProp
 (`hand_design.py`); `evaluate.py`: air flow for the water target and rating at a given air flow (building blocks 2
 and 3); one operating point with pressure drop and fan power, the year loop and the water balance
-(`water_balance.py`) done; pump power, geometry and the automated design still open.
+(`water_balance.py`) and the pump power done; geometry and the automated design still open.
 
 ## Decisions
 
@@ -220,7 +220,7 @@ Result per 1 kg/s water:
 Comparison 0.9 m fill (extrapolated in G_W): 264 W, 23 % more area -- no advantage.
 
 Assumptions: fan area A_F = 0.4 A_fr (no `geometry.py` yet), plenum and outlet = A_fr, drift eliminator type c,
-L_sp = 0.15 m, pump power not included.
+L_sp = 0.15 m, pump power not included (added 2026-11-29, see "Pump power").
 
 Remarks: the solution lies at two edges of the test range at once (L_fi = 1.2 m, G_W about 2.7) and has no reserve;
 the water inlet 37.0 °C is just below the tested 37.3-47.6 °C (the correlation has no temperature term).
@@ -279,7 +279,7 @@ presumably trial states of infeasible iterations close to the pinch (not traced;
    rejected Q = m_L (h_L,o - h_L,i) (air side; equals the water side incl. evaporation, VDI N4 Gl. 17, test),
    evaporation, air outlet, fill range check.
 3. Result row with the column names of `comparison/evaluate.run_point` where they fit: T_a_amb, T_c_i, T_c_o, T_a_o,
-   Q_kW, m_dot_a, V_dot_a, Delta_p_a, P_fan, P_pump (NaN: delivery head open), m_dot_ev, target_met (T_c_o <= 25 +
+   Q_kW, m_dot_a, V_dot_a, Delta_p_a, P_fan, P_pump (pump_power, since 2026-11-29), m_dot_ev, target_met (T_c_o <= 25 +
    TARGET_TOL, TARGET_TOL = 0.01 K as comparison/config), limited, freeze (ambient < 0 °C or water frost); plus
    regime, Y_amb, Y_a_o, supersat, load (= m_L / m_L,design), v_fill, Me, fill_in_range.
 
@@ -302,7 +302,7 @@ Example (tower of the tests close to the hand design, A_F = 0.4 A_fr, Kröger pr
   `weather.load_year` / `hourly_states`, RH capped at 99 %), inlet humidity from T, phi, p with CoolProp
   (`moist_air.Y_inlet`). One row per hour (index UTC). An hour that fails is kept with the message in `error`, the
   year runs to the end.
-- `annual_summary(rows, hours_per_row=stride)` per module: E_fan_kWh, E_pump_kWh (NaN, pump power open), Q_MWh,
+- `annual_summary(rows, hours_per_row=stride)` per module: E_fan_kWh, E_pump_kWh, Q_MWh,
   water_evap_m3 (evaporation only, 1000 kg/m^3 as the predecessor), hours: target met, limited, full air, min air,
   freeze, fill out of range, error; mean load, highest T_c_o, highest fan power.
 - Tower for the year: `hand_design.design_tower(L_fi=1.2)` (solve_for_height at the design point, A_F = 0.4 A_fr).
@@ -331,6 +331,29 @@ to 24.66 °C), 29 h full air; 28 h limited (T_c_o up to 25.72 °C) on exactly th
 VDI rule (19/24/27/29 June, 1-5 and 27 August) -- design rule and operation agree; 875 h freeze flag (= hours below
 0 °C); no errors, all hours inside the tested range; load median 0.52, 90 % of the hours below 0.75; outlet air
 supersaturated in 88 % of the hours. June-August: 52 % of the fan energy; evaporation per month 39-47 m^3.
+
+## Pump power (`evaluate.pump_power`)
+
+Static lift of Kloppers (2003, App. U, Eq. U.3, p. U.3), P = m_W g (H_3 + L_fi + L_sp), extended by the nozzle
+pressure and divided by the pump efficiency (decision 2026-11-29):
+
+    P_pump = m_W [g (H_3 + L_fi + L_sp) + Delta_p_nozzle / rho_W] / eta_pump  =  m_W g H / eta_pump
+
+| quantity | value | source |
+|---|---|---|
+| formula N = V H rho g / eta | with V rho = m_W | Nitsche, Nitsche-Planungs-Atlas, Springer Vieweg 2020, Sec. 3.5.1, p. 192 |
+| static lift H_3 + L_fi + L_sp | | Kloppers 2003, Eq. U.3; composition of the tower pumping head: Hensley 2009, glossary p. 16, Sec. V.E p. 72 |
+| Delta_p_nozzle | 35 kPa (3.57 m) | Thacker 1997, Sec. 2.5, pp. 12-13 (medium pressure nozzles of mechanical draught towers 20-100 kPa, pp. 1-2); Viljoen 2006 p. 20: measured 1.5-7 m |
+| eta_pump | 0.9 | as the predecessor (Towler 2022, Sec. 20.7); Nitsche: eta of pump and motor, example 50 % |
+| L_sp | 0.15 m | Kloppers' fill tests (FlowPath.L_sp); Thacker: nozzles 17-40 cm above the fill |
+| H_3 | 0.5 m, preliminary | own assumption: forced-draft fan below the fill, d_F = sqrt(4 A_F / pi) = 0.43 m; no source for forced-draft towers found (Kröger 2004 Vol. 2 Example 8.3.3 p. 207: induced draft, 412 kg/s, H_3 = 4 m) |
+| g, rho_W | 9.81 m/s^2, 1000 kg/m^3 | Nitsche; predecessor |
+
+Pipe friction neglected for now. The water flow is constant, so P_pump is the same in every hour. H_3 is a new field
+of `FlowPath` (only for the pump head, not in the air-side pressure drop).
+
+Design tower (1 kg/s, L_fi 1.2 m): H = 0.5 + 1.2 + 0.15 + 3.57 = 5.42 m, P_pump = 59.0 W, 517 kWh/a -- more than the
+fan (427 kWh/a). The nozzle pressure is 66 % of the head.
 
 ## Water balance (`water_balance.py`)
 
@@ -422,6 +445,11 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 
 ## Change log
 
+**2026-11-29 (2)**
+- Pump power: `evaluate.pump_head`, `evaluate.pump_power`, constants G, RHO_W, DP_NOZZLE, ETA_PUMP; `control_point`
+  fills P_pump; `FlowPath.H_3` = 0.5 m (preliminary); `year_report`: monthly E_pump_kWh, Excel info; 1 test, 2
+  tests adapted (73 in total). Section "Pump power".
+
 **2026-11-29**
 - `water_balance.annual_summary` always recomputes the water columns with its KF and drift fraction (before, columns
   already in the rows were used and the arguments only reported -- a trap for sensitivity studies); 1 test (72).
@@ -496,8 +524,9 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 - [x] `evaluate.py`: building block 4 (control_point) -- 2026-11-24
 - [x] `evaluate.py`: building block 5 (year loop, annual summary) -- 2026-11-24
 - [x] Run the full year with CoolProp and check the results -- 2026-11-24
-- [ ] Pump power: delivery head (fill height, water distribution, piping; e.g. Kloppers App. U, Eq. U.3); P_pump is
-  NaN until then
+- [x] Pump power (section "Pump power") -- 2026-11-29
+- [ ] Air inlet height H_3 = 0.5 m only preliminary (from the fan diameter); fix with `geometry.py`
+- [ ] Pipe friction in riser and water distribution (neglected for now)
 - [ ] Frost operation (decision C) and fan heating of the air (decision D)
 - [x] Equations for supersaturated air (Kröger 2004, Eqs. 4.2.18, 4.2.33-4.2.36; Kloppers App. B) -- 2026-11-17
 - [ ] Outlet of the tower really open (no outlet shell)? Fan diameter / plenum geometry (`geometry.py`)
@@ -516,7 +545,9 @@ Kloppers & Kröger 2005 (IJHMT 48, 765-777; J. Eng. Gas Turbines Power 127, 1-7)
 2003; VDI-Wärmeatlas 2019, N4 (Erens, Reuter); Perry's Chemical Engineers' Handbook 2019, Sec. 12; Hensley, Cooling Tower Fundamentals (SPX); SWM
 Trinkwasseranalyse München; Kölle, Wasseranalysen - richtig beurteilt, 4th ed., Wiley-VCH 2017 (citing Sontheimer
 et al. 1980); Standard Methods 2510 (APHA), cited after US EPA, 5.9 Conductivity; Bergemann 2005 (Wassergütestelle
-Elbe); Landeshauptstadt München, Münchner Stadtentwässerung: FAQ Schmutzwassergebühr, Entwässerungsabgabensatzung (EAS)
+Elbe); Nitsche, Nitsche-Planungs-Atlas, Springer Vieweg 2020; Thacker, Design of medium pressure nozzles for cooling
+towers, M.Eng. thesis Stellenbosch 1997; Viljoen, Evaluation and performance prediction of cooling tower spray zones,
+M.Sc. thesis Stellenbosch 2006; Towler, Chemical Engineering Design, 3rd ed. 2022; Landeshauptstadt München, Münchner Stadtentwässerung: FAQ Schmutzwassergebühr, Entwässerungsabgabensatzung (EAS)
 § 7, Merkblatt Mobile Standrohre (Stand 11/2025); Rubio-Castro et al.
 2011 (Appl. Therm. Eng. 31, 3615-3628); Picardo & Variyar 2012 (Energy Convers. Manag. 57, 167-172); Kröger 2004; Vitkovic 2017 (MCM'17, HTFF 136);
 Dvořák & Nožička 2014 (EPJ Web Conf. 67); Reuter & Kröger 2009 (R&D J. SAIMechE 25); Ruiz et al. 2022 (Appl. Therm.

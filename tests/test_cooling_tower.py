@@ -646,7 +646,8 @@ def test_control_point_design_hour():
     assert row['T_c_o'] == pytest.approx(25.0, abs=ev.TARGET_TOL)
     assert row['load'] == pytest.approx(1.0, abs=1e-3)
     assert row['v_fill'] == pytest.approx(3.0, rel=0.02)                  # tower built for about 3 m/s
-    assert 100.0 < row['Delta_p_a'] < 250.0 and row['P_fan'] > 0.0 and math.isnan(row['P_pump'])
+    assert 100.0 < row['Delta_p_a'] < 250.0 and row['P_fan'] > 0.0
+    assert row['P_pump'] == pytest.approx(ev.pump_power(tower))
     # Q = m_L (h_L,o - h_L,i) = water side with evaporation, m_W,i c_pW T_W,i - m_W,o c_pW T_W,o (VDI N4 Gl. 17)
     r = pp.design(37.0, row['T_c_o'], 1.0, row['m_dot_a'], AMB_DESIGN['T_L'], AMB_DESIGN['Y'], AMB_DESIGN['p'],
                   n_intervals=ev.N_INTERVALS_OPERATION, **SAT)
@@ -702,7 +703,24 @@ def test_year_three_hours_and_summary():
     assert s['hours'] == 6.0 and s['h_target_met'] == 6.0 and s['h_freeze'] == 2.0 and s['h_error'] == 0.0
     assert s['E_fan_kWh'] == pytest.approx(rows['P_fan'].sum() * 2.0 / 1e3)
     assert s['water_evap_m3'] == pytest.approx(rows['m_dot_ev'].sum() * 3600 * 2.0 / 1e3)
-    assert math.isnan(s['E_pump_kWh'])                                     # pump power still open
+    assert s['E_pump_kWh'] == pytest.approx(ev.pump_power(tower) * 6.0 / 1e3)   # constant pump, 6 h
+
+
+def test_pump_power():
+    # P = m_W [g (H_3 + L_fi + L_sp) + dp_nozzle / rho_W] / eta; tower 1 kg/s, 1.2 m fill, H_3 0.5 m, L_sp 0.15 m
+    import dataclasses
+    from cooling_tower import evaluate as ev
+    from cooling_tower import pressure_drop as pd_
+    tower = ev.Tower(A_fr=0.37, L_fi=1.2, m_dot_W=1.0, m_dot_L_design=1.0, fill=None,
+                     path=pd_.FlowPath(A_fr=0.37, A_F=0.148))
+    assert ev.pump_head(tower) == pytest.approx(0.5 + 1.2 + 0.15 + 35.0e3 / (1000.0 * 9.81))
+    P = ev.pump_power(tower)
+    assert P == pytest.approx(1.0 * (9.81 * 1.85 + 35.0) / 0.9)
+    assert ev.pump_power(tower, eta=0.45) == pytest.approx(2.0 * P)           # inversely proportional to eta
+    assert ev.pump_power(dataclasses.replace(tower, m_dot_W=2.0)) == pytest.approx(2.0 * P)
+    assert ev.pump_power(tower, dp_nozzle=0.0) == pytest.approx(9.81 * 1.85 / 0.9)   # Kloppers Eq. U.3 / eta
+    with pytest.raises(ValueError):
+        ev.pump_power(dataclasses.replace(tower, path=None))
 
 
 def test_annual_summary_counts_failed_hours():
@@ -746,6 +764,7 @@ def test_year_report_monthly_table():
     assert t.loc['Jahr', 'water_evap_m3'] == pytest.approx(3 * 0.02 * 3600 * 2 / 1e3)
     assert t.loc['Jul', 'h_limited'] == 2.0 and t.loc['Jahr', 'T_c_o_max_C'] == 25.5
     assert t.loc['Jahr', 'E_fan_share_pct'] == pytest.approx(100.0)
+    assert math.isnan(t.loc['Jahr', 'E_pump_kWh'])                         # rows without P_pump (older files)
     # water columns are added by monthly_table (default KF, drift 0.02 % of 1 kg/s)
     assert t.loc['Jahr', 'water_makeup_m3'] == pytest.approx(t.loc['Jahr', 'water_evap_m3']
                                                              + t.loc['Jahr', 'water_drift_m3']

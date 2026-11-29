@@ -144,12 +144,18 @@ def air_state(m_dot_L: float, T_L: float, Y: float, p: float, Y_sat_fn) -> AirSt
 class FlowPath:
     """Air path of the tower. Areas in m^2, heights in m.
     A_plenum and A_out default to A_fr (plenum and open outlet with the cross-section of the fill).
-    L_sp = 0.15 m: the spray zone height of Kloppers' fill tests, whose Merkel numbers (fill.py) include it."""
+    L_sp = 0.15 m: the spray zone height of Kloppers' fill tests, whose Merkel numbers (fill.py) include it.
+    H_3 = 0.5 m: height of the air inlet = rain zone below the fill (basin water level to fill bottom); only used for
+    the pump head (evaluate.pump_power), not in the air-side pressure drop. Preliminary assumption until
+    geometry.py: the forced-draft fan blows in below the fill, so H_3 must at least take the fan diameter,
+    d_F = sqrt(4 A_F / pi) = 0.43 m for A_F = 0.4 * 0.369 m^2. No source for forced-draft towers found; the induced-
+    draft examples of Kröger (2004, Vol. 2, Example 8.3.3, p. 207: H_3 = 4 m) are large towers (412 kg/s)."""
     A_fr: float                               # frontal area of the fill
     A_F: float                                # fan area (pi d_F^2 / 4)
     A_plenum: float | None = None             # cross-section of the plenum below the fill
     A_out: float | None = None                # outlet cross-section
     L_sp: float = 0.15                        # height of the spray zone above the fill
+    H_3: float = 0.5                          # height of the air inlet / rain zone (pump head only; preliminary)
     zeta_inlet: float = ZETA_INLET_ROUNDED    # fan inlet (rounded 0.05 / sharp-edged 0.5)
     K_fs: float = K_FILL_SUPPORT
     K_wd: float = K_WATER_DISTRIBUTION
