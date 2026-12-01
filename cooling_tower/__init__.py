@@ -19,7 +19,7 @@ docs/notation.md). The table VDI / Kröger / code is in moist_air.py. evaluate.p
 Le_f (Lewis factor), sat_W / sat_L = saturated at the water / air temperature.
 
   config.py          the tower settings (one frozen Settings object per run, like comparison/config.py)
-  geometry.py        fill cross-section, fill height, fill type
+  geometry.py        plan, fan (A_F = 0.5 A_fr), air inlet height, plenum -> FlowPath  [done]
   fill.py            fill performance correlations (Merkel number per metre, loss coefficient), with validity ranges
   moist_air.py       properties: specific heats, humidity ratios, enthalpies, Lewis factor, water-side table  [done]
   poppe.py           the Poppe equations (unsaturated and supersaturated air), Runge-Kutta integration, iteration on

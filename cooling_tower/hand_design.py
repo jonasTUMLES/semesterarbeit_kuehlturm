@@ -15,6 +15,7 @@ Kröger's properties) with the property model of the design (CoolProp):
    Then m_W/m_L is solved for the fill heights in FILL_HEIGHTS (whole 0.3 m layers) and the pressure drop and fan
    power are computed there.
 
+The air path (fan, plenum, air inlet height) comes from geometry.TowerGeometry(A_fr, L_fi).
 design_tower(L_fi) returns the solved tower as evaluate.Tower (input of the year evaluation, evaluate.py).
 
 Run:  python -m cooling_tower.hand_design
@@ -28,6 +29,7 @@ from scipy.optimize import brentq
 from src.inputs import weather
 from cooling_tower import evaluate as ev
 from cooling_tower import fill
+from cooling_tower import geometry as geo
 from cooling_tower import moist_air as ma
 from cooling_tower import poppe as pp
 from cooling_tower import pressure_drop as pdp
@@ -35,7 +37,6 @@ from cooling_tower import pressure_drop as pdp
 T_W_I, T_W_O = 37.0, 25.0          # water inlet / outlet [°C] (src/parameters.py: T_COOLANT_IN, T_COOLANT_TARGET_OUT)
 M_DOT_W = 1.0                      # water flow per module [kg/s] (COMPARE_M_COOLANT)
 V_FILL = 3.0                       # mean air velocity in the fill [m/s] (VDI N4 3.1.5, middle of 2.5-3.5 m/s)
-A_F_RATIO = 0.4                    # fan area / frontal area (assumption until geometry.py exists)
 N_DAYS_EXCEEDED = 10               # VDI N4 6.1
 LG_SWEEP = (0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1.0, 1.1, 1.2, 1.4)
 FILL_HEIGHTS = (0.9, 1.2)          # whole layers of 0.3 m to solve for [m]
@@ -88,7 +89,7 @@ def operating_point(LG: float, dp: dict, corr: fill.FillCorrelation, L_fi: float
         out['in_range'] = not w
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')                # range already reported by in_range
-            res = pdp.tower_pressure_drop(pdp.FlowPath(A_fr=A_fr, A_F=A_F_RATIO * A_fr), M_DOT_W, m_dot_L, L_fi,
+            res = pdp.tower_pressure_drop(geo.TowerGeometry(A_fr, L_fi).flow_path(), M_DOT_W, m_dot_L, L_fi,
                                           dp['T_L'], dp['Y'], r.T_L_o, r.Y_o, dp['p'], saturation='coolprop')
         out.update({'L_fi': L_fi, 'dp': res.dp, 'P_F': pdp.fan_power(res), 'V_F': res.V_F, 'v_fill': res.v_fill,
                     'dp_parts': res.dp_parts})
@@ -114,12 +115,12 @@ def solve_for_height(L_fi: float, dp: dict, corr: fill.FillCorrelation) -> dict:
 
 def design_tower(L_fi: float = 1.2, dp: dict | None = None, corr: fill.FillCorrelation | None = None) -> ev.Tower:
     """The tower of the hand design for the built fill height L_fi (whole layers): solve_for_height at the design
-    point, then the Tower for evaluate.py (air path with A_F = A_F_RATIO A_fr, other FlowPath defaults)."""
+    point, then the Tower for evaluate.py (air path from geometry.TowerGeometry)."""
     dp = design_point() if dp is None else dp
     corr = fill.film_fill_poppe() if corr is None else corr
     o = solve_for_height(L_fi, dp, corr)
     return ev.Tower(A_fr=o['A_fr'], L_fi=L_fi, m_dot_W=M_DOT_W, m_dot_L_design=o['m_dot_L'], fill=corr,
-                    path=pdp.FlowPath(A_fr=o['A_fr'], A_F=A_F_RATIO * o['A_fr']))
+                    path=geo.TowerGeometry(o['A_fr'], L_fi).flow_path())
 
 
 if __name__ == '__main__':
@@ -143,3 +144,4 @@ if __name__ == '__main__':
         print(f"  dp = {o['dp']:.1f} Pa, V_F = {o['V_F']:.3f} m^3/s, v_fill = {o['v_fill']:.3f} m/s, "
               f"P_F = {o['P_F']:.1f} W")
         print("  " + ", ".join(f"{k} {v:.1f}" for k, v in o['dp_parts'].items()))
+        print("  geometry: " + geo.TowerGeometry(o['A_fr'], L_fi).summary())

@@ -41,7 +41,7 @@ P = m_W g (H_3 + L_fi + L_sp), extended by the nozzle pressure and divided by th
                            mechanical draught towers, 20-100 kPa, p. 1-2)
   eta_pump = 0.9           as the predecessor (Towler 2022, Sec. 20.7); Nitsche (2020, Sec. 3.5.1, p. 192): same
                            formula N = V H rho g / eta with eta of pump and motor (example there: 50 %)
-  H_3 = 0.5 m              FlowPath.H_3, preliminary (see pressure_drop.FlowPath)
+  H_3                      FlowPath.H_3 from geometry.TowerGeometry: d_F + 0.1 m (0.58 m for the design tower)
   L_sp = 0.15 m            FlowPath.L_sp, Kloppers' fill tests
 Pipe friction in riser and distribution is neglected for now. The pump runs with the constant water flow, so
 P_pump is the same in every hour. rho_W = 1000 kg/m^3 as the predecessor.

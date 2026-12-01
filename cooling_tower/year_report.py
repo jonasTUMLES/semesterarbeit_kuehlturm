@@ -231,7 +231,7 @@ INFO = [
                'München 2,02 €/m³ (MSE, ohne MwSt.) nur auf die Abschlämmung: Annahme Zwischenzähler, Abzug der '
                'verdunsteten Menge nach § 7 EAS. Ohne Abzug gilt die Gebühr für das gesamte Zusatzwasser.'),
     ('Pumpe', 'P_Pumpe = Ṁ_W · [g · (H_3 + L_fi + L_sp) + Δp_Düse/ρ_W] / η_Pumpe, konstant in jeder Stunde. '
-              'Statischer Hub nach Kloppers 2003 Gl. U.3, H_3 = 0,5 m (vorläufig), L_sp = 0,15 m; Düsendruck '
+              'Statischer Hub nach Kloppers 2003 Gl. U.3, H_3 = d_F + 0,1 m (geometry.py), L_sp = 0,15 m; Düsendruck '
               '35 kPa (Thacker 1997, S. 13); η_Pumpe = 0,9 wie Lorin; Formel nach Nitsche 2020, S. 192. '
               'Rohrreibung vernachlässigt. Ältere Jahresdateien ohne Pumpenleistung: Spalte leer.'),
     ('Lüfter', 'P = V̇ Δp / 0,7; Lüfterfläche angenommen A_F = 0,4 A_fr.'),

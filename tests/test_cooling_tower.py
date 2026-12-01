@@ -744,7 +744,33 @@ def test_design_tower_hand_design():
     assert tower.L_fi == 1.2
     assert tower.A_fr == pytest.approx(0.3687, rel=2e-3)
     assert tower.m_dot_L_design == pytest.approx(1.1664, rel=2e-3)
-    assert tower.path.A_F == pytest.approx(0.4 * tower.A_fr)
+    assert tower.path.A_F == pytest.approx(0.5 * tower.A_fr)                  # geometry.py
+    assert tower.path.H_3 == pytest.approx(math.sqrt(4.0 * 0.5 * tower.A_fr / math.pi) + 0.1)
+
+
+def test_geometry_design_tower():
+    # A_fr = 0.369 m^2: B = 0.607 m, A_F = 0.1845 m^2, d_F = 0.485 m, H_3 = 0.585 m, A_plenum = B H_3 = 0.355 m^2
+    from cooling_tower import geometry as geo
+    g = geo.TowerGeometry(A_fr=0.369, L_fi=1.2)
+    assert g.B == pytest.approx(math.sqrt(0.369))
+    assert g.A_F == pytest.approx(0.5 * 0.369)
+    assert math.pi * g.d_F ** 2 / 4.0 == pytest.approx(g.A_F)
+    assert g.H_3 == pytest.approx(g.d_F + 0.1) and g.H_3 == pytest.approx(0.5847, abs=1e-3)
+    assert g.A_plenum == pytest.approx(g.B * g.H_3)
+    path = g.flow_path()
+    assert (path.A_fr, path.A_F, path.plenum, path.H_3, path.L_sp) == pytest.approx(
+        (0.369, g.A_F, g.A_plenum, g.H_3, 0.15))
+    assert path.outlet == 0.369                                              # open outlet over the fill
+
+
+def test_geometry_checks():
+    # the side fan must fit (A_F/A_fr <= pi/4) and the jet must expand into the plenum
+    from cooling_tower import geometry as geo
+    geo.TowerGeometry(A_fr=0.369, L_fi=1.2, A_F_ratio=0.78)                  # just fits
+    with pytest.raises(ValueError):
+        geo.TowerGeometry(A_fr=0.369, L_fi=1.2, A_F_ratio=0.8)               # d_F > B
+    with pytest.raises(ValueError):
+        geo.TowerGeometry(A_fr=0.369, L_fi=0.0)
 
 
 def test_year_report_monthly_table():
