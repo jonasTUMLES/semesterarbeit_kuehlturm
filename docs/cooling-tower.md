@@ -247,7 +247,15 @@ flow = full fan speed, fill correlation).
 
 Decisions (2026-11-22): A) smallest air flow = lower end of the tested air loading, G_L = 1.181 kg/(m^2 s) (no
 extrapolation); B) overcooling is accepted (no bypass); C) frost is only flagged for now; D) the warming of the air
-by the fan (about 0.2 K at the design point, P_F/(m_L c_p)) is neglected for now.
+by the fan is neglected (checked 2026-12-02, see below).
+
+Check of decision D (2026-12-02, design hour 2026-08-28 10 UTC, tower of `design_tower`, CoolProp): upper estimate
+with the whole electric fan power heating the air, Delta T_L = P_F / (m_L c_p) = 247.7 W / (1.1664 kg/s * (1006 +
+1860 Y) J/(kg K)) = 0.206 K. `control_point` with T_L + 0.206 K at the same Y: the tower already runs at full air
+(load 1.0), so the water outlet rises from 25.000 to 25.032 °C (+0.032 K = 0.3 % of the 12 K range, 0.7 % of the
+4.4 K approach); P_F +0.27 W. At part load Delta T_L scales about with load^2 (mean load 0.55: about 0.06 K), and the
+fan can compensate by slightly more air. With fan heat a few more hours would miss the target by some hundredths of a
+kelvin. The neglect is therefore justified.
 
 Behaviour of a tower close to the hand design (m_W/m_L 0.85, A_fr 0.3718 m^2, fill 1.19 m; Kröger properties):
 
@@ -489,6 +497,10 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 
 ## Change log
 
+**2026-12-02**
+- Decision D checked: fan heat +0.206 K air, +0.032 K water outlet at the design hour; neglect justified.
+- Outlet of the tower confirmed open.
+
 **2026-12-01 (2)**
 - Year run with `geometry.py` and pump power (section "Full year"): fan 410.4 kWh, pump 525.4 kWh.
 
@@ -581,9 +593,10 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 - [x] Repeat the year run with the new geometry -- 2026-12-01
 - [ ] Optimise A_F/A_fr (0.5 ... pi/4) in `design.py` (Monroe: evaluated horsepower decides for wet towers)
 - [ ] Pipe friction in riser and water distribution (neglected for now)
-- [ ] Frost operation (decision C) and fan heating of the air (decision D)
+- [ ] Frost operation (decision C): how is frost handled in practice?
+- [x] Fan heating of the air (decision D): neglected, +0.032 K at the design hour -- 2026-12-02
 - [x] Equations for supersaturated air (Kröger 2004, Eqs. 4.2.18, 4.2.33-4.2.36; Kloppers App. B) -- 2026-11-17
-- [ ] Outlet of the tower really open (no outlet shell)?
+- [x] Outlet of the tower open (no outlet shell) -- confirmed 2026-12-02
 - [x] Fit of the fill correlation to the 54 re-evaluated tests (`fill.py`), without temperature term
 - [x] Loss coefficient of the fill: Kloppers T.4 (K_P only 0.3 % below K_M) -- 2026-11-18
 - [ ] Common capital-cost basis for all three systems
