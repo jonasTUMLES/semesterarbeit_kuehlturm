@@ -185,7 +185,7 @@ MONTH_COLUMNS = {
     'Q_MWh':         ('abgeführte Wärme [MWh]', '0.0', 'sum'),
     'h_limited':     ('Ziel verfehlt [h]', '0', 'sum'),
     'h_min_air':     ('Lüfter auf Minimum [h]', '0', 'sum'),
-    'h_freeze':      ('Frost markiert (ϑ_L < 0 °C) [h]', '0', 'sum'),
+    'h_freeze':      ('Stunden mit Frost-Umgebung (ϑ_L < 0 °C) [h]', '0', 'sum'),
     'T_c_o_max_C':   ('Wasseraustritt ϑ_W,aus, max. [°C]', '0.00', 'max'),
 }
 COST_HEADER = 'Wasserkosten [€]'
@@ -207,7 +207,7 @@ HOUR_COLUMNS = {
     'm_dot_drift': ('Tropfenauswurf [kg/s]', '0.000000'), 'm_dot_bd': ('Abschlämmung [kg/s]', '0.000000'),
     'm_dot_mu': ('Zusatzwasser [kg/s]', '0.000000'), 'm_dot_ww': ('Abwasser [kg/s]', '0.000000'),
     'bd_clipped': ('Abschlämmung auf 0 gesetzt', None), 'target_met': ('Ziel erreicht', None), 'limited': ('Ziel verfehlt', None),
-    'freeze': ('Frost markiert', None), 'fill_in_range': ('im Messbereich', None), 'error': ('Fehler', None),
+    'freeze': ('Frost-Umgebung', None), 'fill_in_range': ('im Messbereich', None), 'error': ('Fehler', None),
 }
 
 INFO = [
@@ -220,7 +220,8 @@ INFO = [
     ('Betriebsart', 'controlled = Lüfter geregelt auf 25 °C; min_air = Lüfter auf Minimum (untere Messgrenze '
                     'der Füllkorrelation), Wasser kälter als 25 °C; full_air = Volllast, Ziel ggf. verfehlt.'),
     ('Ziel erreicht', 'Wasseraustritt <= 25 °C + 0,01 K (Toleranz wie im Vergleich von Lorin).'),
-    ('Frost', 'markiert, wenn die Außenluft unter 0 °C liegt (vereinfachte Festlegung, Entscheidung C).'),
+    ('Frost-Umgebung', 'Stunden mit Außenluft unter 0 °C (Entscheidung C). Das Wasser selbst bleibt durch die '
+                       'Regelung auf 25 °C über 24,6 °C.'),
     ('Wasser', 'Zusatzwasser = Verdunstung (Poppe) + Tropfenauswurf + Abschlämmung (Perry Gl. 12-18). '
                'Tropfenauswurf = {drift:.2%} des Umlaufwassers (Perry Gl. 12-20). Abschlämmung = Verdunstung/(KF-1) '
                '- Tropfenauswurf (VDI N4 S. 1956), stündlich, nicht unter 0. KF = TDS_max/TDS_Zusatz = '

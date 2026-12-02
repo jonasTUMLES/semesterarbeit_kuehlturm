@@ -289,7 +289,7 @@ presumably trial states of infeasible iterations close to the pinch (not traced;
    evaporation, air outlet, fill range check.
 3. Result row with the column names of `comparison/evaluate.run_point` where they fit: T_a_amb, T_c_i, T_c_o, T_a_o,
    Q_kW, m_dot_a, V_dot_a, Delta_p_a, P_fan, P_pump (pump_power, since 2026-11-29), m_dot_ev, target_met (T_c_o <= 25 +
-   TARGET_TOL, TARGET_TOL = 0.01 K as comparison/config), limited, freeze (ambient < 0 °C or water frost); plus
+   TARGET_TOL, TARGET_TOL = 0.01 K as comparison/config), limited, freeze ("Stunden mit Frost-Umgebung": ambient < 0 °C, or the water would reach 0.01 °C); plus
    regime, Y_amb, Y_a_o, supersat, load (= m_L / m_L,design), v_fill, Me, fill_in_range.
 
 Run time: 10 RK4 intervals in operation (Me within 1e-5 rel. of 20/40 intervals at the design, a cold and a
@@ -303,7 +303,7 @@ Example (tower of the tests close to the hand design, A_F = 0.4 A_fr, Kröger pr
 | 24 °C, Y 0.011 | controlled | 25.00 °C | 79 % | 2.33 m/s | 101 Pa | 121 W | 64.3 kg/h |
 | 10 °C, Y 0.005 | controlled | 25.00 °C | 49 % | 1.41 m/s | 40 Pa | 28 W | 58.1 kg/h |
 | hottest hour 22.8 °C, wet bulb 21.7 °C | full_air (limited) | 25.70 °C | 100 % | 2.96 m/s | 163 Pa | 250 W | 56.9 kg/h |
-| -15 °C, Y 0.0009 | min_air (freeze flag) | 24.19 °C | 37 % | 1.03 m/s | 24 Pa | 12 W | 58.4 kg/h |
+| -15 °C, Y 0.0009 | min_air (Frost-Umgebung) | 24.19 °C | 37 % | 1.03 m/s | 24 Pa | 12 W | 58.4 kg/h |
 
 ### Building block 5: `year` and `annual_summary`
 
@@ -313,7 +313,7 @@ Example (tower of the tests close to the hand design, A_F = 0.4 A_fr, Kröger pr
   year runs to the end.
 - `annual_summary(rows, hours_per_row=stride)` per module: E_fan_kWh, E_pump_kWh, Q_MWh,
   water_evap_m3 (evaporation only, 1000 kg/m^3 as the predecessor), hours: target met, limited, full air, min air,
-  freeze, fill out of range, error; mean load, highest T_c_o, highest fan power.
+  Frost-Umgebung (freeze), fill out of range, error; mean load, highest T_c_o, highest fan power.
 - Tower for the year: `hand_design.design_tower(L_fi=1.2)` (solve_for_height at the design point; air path from
   `geometry.TowerGeometry` since 2026-12-01, before A_F = 0.4 A_fr).
 - Run: `python -m cooling_tower.evaluate [stride]`; result in `output/cooling_tower_year_stride<n>.csv` (git-ignored).
@@ -324,7 +324,7 @@ Example (tower of the tests close to the hand design, A_F = 0.4 A_fr, Kröger pr
 
 From the hourly rows of a year run: table per calendar month and for the year (hours, mean ambient temperature,
 mean load, mean / max fan power, fan energy, evaporation, drift, blowdown, make-up, wastewater, heat, hours limited /
-min air / freeze, highest water outlet temperature, monthly shares of fan energy and evaporation), printed and written
+min air / Frost-Umgebung, highest water outlet temperature, monthly shares of fan energy and evaporation), printed and written
 as `<name>_monthly.csv`, and one figure `<name>.png` (fan energy and mean load per month, make-up water per month
 split into evaporation / drift / blowdown, daily means over the year, duration curve of the load), and an Excel
 workbook `<name>.xlsx` (sheets 'Monate' with the year row, the shares and the water costs as Excel formulas and the
@@ -348,7 +348,8 @@ Per module (1 kg/s water):
 The fan power is 3.3-4.1 % lower in every hour (fan inlet and fan -> plenum are smaller, all losses scale with the
 square of the velocity); air flow, evaporation and water outlet temperature are identical hour by hour, as are the
 regimes (8698 h controlled, 33 h min air, 29 h full air), the 28 limited hours (T_c_o up to 25.72 °C), the 875 h
-freeze flag, 0 errors and all hours in range. June-August: 51 % of the fan energy. The pump is the larger consumer
+"Stunden mit Frost-Umgebung" (ambient below 0 °C; the water stays at or above 24.66 °C), 0 errors and all hours
+in range. June-August: 51 % of the fan energy. The pump is the larger consumer
 (56 % of the auxiliary energy): it always runs with the full water flow, and 65 % of its head is the nozzle pressure
 (Thacker 1997), while the fan runs at a mean load of 0.55.
 
@@ -357,8 +358,8 @@ freeze flag, 0 errors and all hours in range. June-August: 51 % of the fan energ
 Run time 62 min. Per module (1 kg/s water): fan energy 427 kWh (mean 49 W, max 261 W), evaporation 523 m^3
 (1.66 % of the circulated water), heat 455.6 MWh; 8698 h controlled, 33 h min air (-6.8 to -10.7 °C, T_c_o down
 to 24.66 °C), 29 h full air; 28 h limited (T_c_o up to 25.72 °C) on exactly the 10 days above the design day of the
-VDI rule (19/24/27/29 June, 1-5 and 27 August) -- design rule and operation agree; 875 h freeze flag (= hours below
-0 °C); no errors, all hours inside the tested range; load median 0.52, 90 % of the hours below 0.75; outlet air
+VDI rule (19/24/27/29 June, 1-5 and 27 August) -- design rule and operation agree; 875 h "Stunden mit Frost-Umgebung" (= hours below
+0 °C ambient); no errors, all hours inside the tested range; load median 0.52, 90 % of the hours below 0.75; outlet air
 supersaturated in 88 % of the hours. June-August: 52 % of the fan energy; evaporation per month 39-47 m^3.
 
 ## Pump power (`evaluate.pump_power`)
@@ -496,6 +497,10 @@ Example (37 -> 25 °C, L/G = 1, G_W = G_L = 3 kg/(m^2 s), L_fi = 1.2 m, A_F = A_
 Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, exit 4.5 Pa, the rest 1-2 Pa each.
 
 ## Change log
+
+**2026-12-02 (2)**
+- The freeze flag is called "Stunden mit Frost-Umgebung" (hours with ambient below 0 °C; the water itself stays at or
+  above 24.66 °C with the 25 °C target), docs and German labels of `year_report` (Excel, monthly table).
 
 **2026-12-02**
 - Decision D checked: fan heat +0.206 K air, +0.032 K water outlet at the design hour; neglect justified.
