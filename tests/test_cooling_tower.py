@@ -684,6 +684,64 @@ def test_control_point_winter_overcooling_and_frost_flag():
     assert row['fill_in_range']
 
 
+# --- table mode (me_table.py): required Merkel number interpolated ---
+
+AMB_MILD = dict(T_L=24.0, phi=0.6, p=95500.0)
+
+
+def _small_table(monkeypatch):
+    # a small table around AMB_MILD (Kröger properties), axes patched so the build takes about a second
+    import numpy as np
+    from cooling_tower import me_table as mt
+    monkeypatch.setattr(mt, 'T_AXIS', np.array([23.0, 25.0]))
+    monkeypatch.setattr(mt, 'PHI_AXIS', np.array([0.55, 0.65]))
+    monkeypatch.setattr(mt, 'P_AXIS', np.array([95000.0, 96000.0]))
+    monkeypatch.setattr(mt, 'X_AXIS', np.geomspace(0.15, 1.7, 14))
+    return mt, mt.build(37.0, 25.0, saturation='kroeger', progress=False)
+
+
+def test_me_table_nodes_and_interpolation(monkeypatch):
+    from cooling_tower import moist_air as ma
+    mt, tab = _small_table(monkeypatch)
+    x = mt.X_AXIS[8]
+    Y = ma.Y_inlet(23.0, 0.55, 95000.0)
+    exact = pp.design(37.0, 25.0, 1.0, x, 23.0, Y, 95000.0, saturation='kroeger', n_intervals=mt.N_INTERVALS)
+    assert tab.Me_req(23.0, 0.55, 95000.0, x) == pytest.approx(exact.Me, rel=1e-9)         # grid node
+    st = tab.state(23.0, 0.55, 95000.0, x)
+    assert st['T_L_o'] == pytest.approx(exact.T_L_o) and st['m_ev'] == pytest.approx(exact.m_dot_ev)
+    Y = ma.Y_inlet(**{'T_L': 24.0, 'phi': 0.6, 'p': 95500.0})
+    x = 0.9
+    exact = pp.design(37.0, 25.0, 1.0, x, 24.0, Y, 95500.0, saturation='kroeger', n_intervals=mt.N_INTERVALS)
+    assert tab.Me_req(24.0, 0.6, 95500.0, x) == pytest.approx(exact.Me, rel=0.03)          # between the nodes
+    assert tab.inside(24.0, 0.6, 95500.0) and not tab.inside(30.0, 0.6, 95500.0)
+
+
+def test_control_point_table_matches_direct(monkeypatch):
+    from cooling_tower import moist_air as ma
+    mt, tab = _small_table(monkeypatch)
+    ev, tower = _design_tower_with_path()
+    row = ev.control_point_table(tower, tab, **AMB_MILD, **SAT)
+    Y = ma.Y_inlet(AMB_MILD['T_L'], AMB_MILD['phi'], AMB_MILD['p'])
+    ref = ev.control_point(tower, AMB_MILD['T_L'], Y, AMB_MILD['p'], **SAT)
+    assert row['source'] == 'table' and ref['source'] == 'direct'
+    assert row['regime'] == 'controlled' and row['T_c_o'] == 25.0
+    assert row['m_dot_a'] == pytest.approx(ref['m_dot_a'], rel=0.02)
+    assert row['P_fan'] == pytest.approx(ref['P_fan'], rel=0.06)
+    assert row['m_dot_ev'] == pytest.approx(ref['m_dot_ev'], rel=0.01)
+    assert row['Q_kW'] == pytest.approx(ref['Q_kW'], rel=0.01)
+    # outside the axes and with another saturation model than the table's: solved directly
+    out = ev.control_point_table(tower, tab, T_L=29.2, phi=0.5, p=95000.0, **SAT)
+    assert out['source'] == 'direct'
+    other = ev.control_point_table(tower, tab, **AMB_MILD, saturation='coolprop')
+    assert other['source'] == 'direct'
+
+
+def test_year_method_checked():
+    ev, tower = _design_tower_with_path()
+    with pytest.raises(ValueError):
+        ev.year(tower, method='lookup')
+
+
 # --- building block 5: year loop and annual summary ---
 
 def test_year_three_hours_and_summary():
@@ -908,12 +966,7 @@ def test_costs_capex_tower():
     usd = 31185.0 + 1606.15 * 0.4 * 1.2 + 1097.5 * 1.2
     assert c['C_tower_usd'] == pytest.approx(usd)
     assert c['A0_tower_eur'] == pytest.approx(usd * 882.6 / 381.1 * 1.11 / 1.1312)
-    with pytest.warns(UserWarning, match='outside'):
-        c = costs.capex_tower(t, costs.CostParams(capex_method='plant'))   # 1 L/s below 100 L/s
-    assert c['C_tower_usd'] == pytest.approx(171500.0) and not c['in_range']
-    assert costs.to_eur(1.0, 532.9) == pytest.approx(882.6 / 532.9 * 1.11 / 1.1312)
-    with pytest.raises(ValueError):
-        costs.CostParams(capex_method='components')
+    assert costs.to_eur(1.0, 532.9) == pytest.approx(882.6 / 532.9 * 1.11 / 1.1312)     # other price basis
 
 
 def test_costs_annual_cost_static_and_dynamic():

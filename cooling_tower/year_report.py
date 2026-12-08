@@ -416,37 +416,24 @@ def write_cost_sheet(wb, tower, rows: pd.DataFrame, refs: dict, p=None):
             f"({at['q']}-{r_}))", 'a', vdi, '0.000')
 
     put(None, 'Umrechnung auf Deutschland heute (Towler S. 265)', None, section=True)
-    km = p.capex_method == 'kintner_meyer'
     put('cepci', 'CEPCI heute', p.cepci, '–', 'Chemical Engineering Plant Cost Index, August 2026 (endgültig)', '0.0',
         True)
-    put('cepci0', 'CEPCI Preisbasis', costs.CEPCI_KM if km else costs.CEPCI_TOWLER, '–',
-        'Kintner-Meyer: 1995 angenommen' if km else 'Towler: US Gulf Coast, Jan. 2010', '0.0', True)
+    put('cepci0', 'CEPCI Preisbasis', costs.CEPCI_KM, '–', 'Kintner-Meyer: 1995 angenommen', '0.0', True)
     put('floc', 'Standortfaktor Deutschland (2003)', costs.F_LOC_DE_2003, '–', 'Towler Tab. 7.7', '0.00', True)
     put('w03', 'Wechselkurs 2003', costs.USD_PER_EUR_2003, 'US$/€', 'Bundesbank; heutiger Kurs kürzt sich heraus',
         '0.0000', True)
     put('conv', 'Umrechnungsfaktor', f"={at['cepci']}/{at['cepci0']}*{at['floc']}/{at['w03']}", '€ / US$', '',
         '0.0000')
 
-    if km:
-        put(None, 'Investition Turm (Kintner-Meyer & Emery 1995, nach Rubio-Castro 2011, Gl. 39)', None, section=True)
-        put('kfix', 'Fixkosten', costs.KM_FIX, 'US$', 'Montage enthalten angenommen', '#,##0.00', True)
-        put('kfill', 'Kosten Füllkörpervolumen', costs.KM_FILL, 'US$/m³', 'Film-Fill', '#,##0.00', True)
-        put('kair', 'Kosten Luftmassenstrom', costs.KM_AIR, 'US$·s/kg', '', '#,##0.00', True)
-        put('Afr', 'Füllkörperfläche A_fr', tower.A_fr, 'm²', 'aus der Auslegung', '0.0000', True)
-        put('Lfi', 'Füllkörperhöhe L_fi', tower.L_fi, 'm', 'aus der Auslegung', '0.00', True)
-        put('mL', 'Luftmassenstrom Ṁ_L (trocken)', tower.m_dot_L_design, 'kg/s', 'aus der Auslegung', '0.0000', True)
-        put('Cusd', 'Investition Turm', f"={at['kfix']}+{at['kfill']}*{at['Afr']}*{at['Lfi']}+{at['kair']}*{at['mL']}",
-            'US$ (1995)', '', '#,##0')
-    else:
-        a_, b_, n_, lo, hi = costs.TOWLER_PLANT
-        put(None, 'Investition Turm (Towler Tab. 7.2, S. 255, Cooling tower and pumps)', None, section=True)
-        put('S', 'Wasserstrom', tower.m_dot_W / costs.RHO_W * 1e3, 'L/s', f'gültig {lo:g}-{hi:g} L/s', '#,##0.000',
-            True)
-        put('ta', '  a', a_, 'US$', '', '#,##0', True)
-        put('tb', '  b', b_, 'US$/(L/s)^n', '', '#,##0', True)
-        put('tn', '  n', n_, '–', '', '0.00', True)
-        put('Cusd', 'Investition Turm', f"={at['ta']}+{at['tb']}*{at['S']}^{at['tn']}", 'US$ (2010)',
-            'Pumpen und Montage enthalten', '#,##0')
+    put(None, 'Investition Turm (Kintner-Meyer & Emery 1995, nach Rubio-Castro 2011, Gl. 39)', None, section=True)
+    put('kfix', 'Fixkosten', costs.KM_FIX, 'US$', 'Montage enthalten angenommen', '#,##0.00', True)
+    put('kfill', 'Kosten Füllkörpervolumen', costs.KM_FILL, 'US$/m³', 'Film-Fill', '#,##0.00', True)
+    put('kair', 'Kosten Luftmassenstrom', costs.KM_AIR, 'US$·s/kg', '', '#,##0.00', True)
+    put('Afr', 'Füllkörperfläche A_fr', tower.A_fr, 'm²', 'aus der Auslegung', '0.0000', True)
+    put('Lfi', 'Füllkörperhöhe L_fi', tower.L_fi, 'm', 'aus der Auslegung', '0.00', True)
+    put('mL', 'Luftmassenstrom Ṁ_L (trocken)', tower.m_dot_L_design, 'kg/s', 'aus der Auslegung', '0.0000', True)
+    put('Cusd', 'Investition Turm', f"={at['kfix']}+{at['kfill']}*{at['Afr']}*{at['Lfi']}+{at['kair']}*{at['mL']}",
+        'US$ (1995)', '', '#,##0')
     put('A0_tower', 'Investition Turm A_0', f"={at['Cusd']}*{at['conv']}", '€', '', '#,##0 €')
     put('A0_pump', 'Investition Pumpe A_0', p.A0_pump_eur, '€', 'Preis offen', '#,##0 €', True)
 

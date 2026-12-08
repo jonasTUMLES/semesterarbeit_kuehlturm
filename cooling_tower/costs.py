@@ -33,16 +33,14 @@ Costs of the tower that is passed (evaluate.Tower: A_fr, L_fi, m_dot_W, m_dot_L_
 
 2. Investment A_0 of the tower (VDI 2067 gives no prices):
 
-   'kintner_meyer' (default): Kintner-Meyer & Emery 1995 (ASHRAE J. 37(4) 46-55), cited after Rubio-Castro et al.
-       2011, Eq. (39):   C = 31185 + 1606.15 A_fr L_fi + 1097.5 m_dot_L  [US$, film fill]
+   Tower: Kintner-Meyer & Emery 1995 (ASHRAE J. 37(4) 46-55), cited after Rubio-Castro et al. 2011, Eq. (39):
+       C = 31185 + 1606.15 A_fr L_fi + 1097.5 m_dot_L  [US$, film fill]
        Assumptions (own, Rubio gives neither): price basis 1995 (CEPCI 381.1), installation included.
-   'plant' (plausibility check only): Towler & Sinnott 2022, Table 7.2, p. 255, "Cooling tower and pumps":
-       C = 170000 + 1500 S^0.9, S = water flow [L/s], valid 100-10000 L/s, U.S. Gulf Coast Jan. 2010 (CEPCI 532.9),
-       pumps included, installation included ("field assembly", decision g of 2026-12-04).
    To Germany today (Towler p. 265, location factor with the exchange-rate update; today's rate cancels):
        C_EUR = C_US$ * CEPCI / CEPCI_basis * 1.11 / 1.1312
        CEPCI = 882.6 (August 2026, final), f_loc = 1.11 (Germany, Towler Table 7.7), 1.1312 US$/EUR (2003, Bundesbank).
-       For Kintner-Meyer the U.S. price is treated as Gulf Coast basis (own assumption).
+       The U.S. price of Kintner-Meyer is treated as Gulf Coast basis (own assumption). to_eur keeps the price basis
+       as a parameter for other U.S. prices (e.g. a pump).
    Pump: price still open (Jonas) -> input CostParams.A0_pump_eur, 0 until then.
 
 Not included: water treatment chemicals, Legionella monitoring (42. BImSchV).
@@ -52,7 +50,6 @@ Run:  python -m cooling_tower.costs [output/cooling_tower_year_stride1.csv]
 """
 
 import math
-import warnings
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -85,8 +82,6 @@ KM_FIX = 31185.0            # [US$] Kintner-Meyer & Emery 1995 after Rubio-Castr
 KM_FILL = 1606.15           # [US$/m^3] film fill volume A_fr L_fi
 KM_AIR = 1097.5             # [US$ s/kg] dry air flow
 CEPCI_KM = 381.1            # assumed price basis 1995 (annual mean; from a secondary source, to be checked)
-TOWLER_PLANT = (170000.0, 1500.0, 0.9, 100.0, 10000.0)   # a, b, n, S_lower, S_upper [L/s], Table 7.2, p. 255
-CEPCI_TOWLER = 532.9        # Towler basis, Jan. 2010 (p. 253)
 CEPCI = 882.6               # August 2026, final (Chemical Engineering Plant Cost Index)
 F_LOC_DE_2003 = 1.11        # Germany, Towler Table 7.7 (2003 data), p. 265
 USD_PER_EUR_2003 = 1.1312   # annual mean 2003, Deutsche Bundesbank
@@ -94,14 +89,11 @@ USD_PER_EUR = 1.0 / 0.8866  # DAC rate 2025 (1 US$ = 0.8866 EUR), for direct US$
 
 # --- Prices (first year)
 EL_EUR_PER_KWH = 0.2726     # = src/parameters.ELECTRICITY_EUR_PER_KWH (SWM M-Strom, net, from 15 Sep 2026)
-RHO_W = 1000.0              # [kg/m^3] water flow -> L/s
-CAPEX_METHODS = ('kintner_meyer', 'plant')
 
 
 @dataclass(frozen=True)
 class CostParams:
     """All inputs of the cost model (defaults = the decisions of 2026-12-08)."""
-    capex_method: str = 'kintner_meyer'
     A0_pump_eur: float = 0.0              # investment of the pump [EUR], price open
     cepci: float = CEPCI
     T: int = T_YEARS
@@ -119,10 +111,6 @@ class CostParams:
     wastewater_eur_per_m3: float = water.WASTEWATER_EUR_PER_M3
     KF: float = water.KF_DEFAULT
     drift_fraction: float = water.DRIFT_FRACTION
-
-    def __post_init__(self):
-        if self.capex_method not in CAPEX_METHODS:
-            raise ValueError(f"capex_method must be one of {CAPEX_METHODS}, not {self.capex_method!r}")
 
 
 # =============================================================================
@@ -163,22 +151,12 @@ def to_eur(C_usd: float, cepci_basis: float, cepci: float = CEPCI) -> float:
 
 
 def capex_tower(tower, p: CostParams = CostParams()) -> pd.Series:
-    """Investment A_0 of the tower [EUR] with its items; Kintner-Meyer (default) or Towler 'plant'."""
-    if p.capex_method == 'kintner_meyer':
-        fill_usd = KM_FILL * tower.A_fr * tower.L_fi
-        air_usd = KM_AIR * tower.m_dot_L_design
-        usd = KM_FIX + fill_usd + air_usd
-        return pd.Series(dict(method=p.capex_method, C_fix_usd=KM_FIX, C_fill_usd=fill_usd, C_air_usd=air_usd,
-                              C_tower_usd=usd, A0_tower_eur=to_eur(usd, CEPCI_KM, p.cepci), in_range=True))
-    a, b, n, lo, hi = TOWLER_PLANT
-    S = tower.m_dot_W / RHO_W * 1e3
-    in_range = lo <= S <= hi
-    if not in_range:
-        warnings.warn(f"Towler Table 7.2 'cooling tower and pumps': S = {S:.4g} L/s outside {lo:g}-{hi:g} L/s",
-                      stacklevel=2)
-    usd = a + b * S**n
-    return pd.Series(dict(method=p.capex_method, S_L_s=S, C_tower_usd=usd,
-                          A0_tower_eur=to_eur(usd, CEPCI_TOWLER, p.cepci), in_range=in_range))
+    """Investment A_0 of the tower [EUR] after Kintner-Meyer & Emery (1995), with its three items in US$."""
+    fill_usd = KM_FILL * tower.A_fr * tower.L_fi
+    air_usd = KM_AIR * tower.m_dot_L_design
+    usd = KM_FIX + fill_usd + air_usd
+    return pd.Series(dict(C_fix_usd=KM_FIX, C_fill_usd=fill_usd, C_air_usd=air_usd, C_tower_usd=usd,
+                          A0_tower_eur=to_eur(usd, CEPCI_KM, p.cepci)))
 
 
 # =============================================================================
@@ -249,7 +227,7 @@ if __name__ == '__main__':
     rows = year_report.load_rows(path)
     tower = hand_design.design_tower()
     s = annual_cost(tower, rows, year_report.hours_per_row(rows))
-    print(f"VDI 2067 annuity ({s['method']}), T = {T_YEARS} a, q = {Q}, CEPCI {CEPCI}:")
+    print(f"VDI 2067 annuity, T = {T_YEARS} a, q = {Q}, CEPCI {CEPCI}:")
     with pd.option_context('display.width', 200):
         print(s.to_string())
     print()

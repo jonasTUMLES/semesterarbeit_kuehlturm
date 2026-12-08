@@ -447,6 +447,45 @@ make-up 961.1 m^3 (1.84 x evaporation), wastewater 432.2 m^3; water cost 1768 EU
 together 2641 EUR/a.
 Smallest hourly evaporation 56 kg/h, so the blowdown is never clipped. Make-up per month 71-87 m^3.
 
+## Table mode (`me_table.py`)
+
+A full year with `poppe.design` in every hour takes about 62 min, too long for design.py (many designs, plant sizes,
+interest sensitivity). Idea of the predecessor's `src/solvers/ntu_table.py`: compute the characteristic once, store it
+on disk, interpolate in the year loop, solve directly where the table cannot answer.
+
+For the fixed water temperatures of the task (37 -> 25 °C) the Merkel number the Poppe equations REQUIRE depends only
+on the inlet air (T_L, phi, p) and the air-to-water ratio x = m_dot_L / m_dot_W -- not on the fill, the cross-section
+or the plant size (all per kg/s of water). The tower enters only through the Merkel number the fill PROVIDES (closed
+formula). One table therefore serves every design and size.
+
+- Table: ln Me_req, T_L,o, Y_o, h_L,o, m_dot_ev (per kg/s water), supersaturation on the grid T_L -12...38 °C (1 K),
+  phi 0.10...0.95 (0.05) and 0.99, p 92000 / 94600 / 97200 Pa, x 0.15...1.70 (36 points, geometric); 104,652
+  points, 52,922 of them infeasible (too little air, NaN). Interpolation linear in T_L, phi, p and ln x, Me as ln Me.
+  Stored in `cache/cooling_tower/me_table_v1_37_25.npz` (git-ignored); built once per machine, about 35 min
+  (`python -m cooling_tower.me_table`, or automatically at the first table run).
+- `evaluate.control_point_table`: brentq on x for Me_req(x) = Me_fill(x m_dot_W), then pressure drop and fan power as
+  in `control_point` (shared `_result_row`). Solved directly instead (column `source` = 'direct'): min air and full
+  air (the water outlet is not 25 °C there), states outside the axes, a root next to an infeasible cell, another
+  saturation model or water temperatures than the table's.
+- `evaluate.year(tower, method='table')`.
+
+Check against the direct year (design tower, 2026-12-01 year file), 2026-12-08:
+
+| | direct | table | difference |
+|---|---|---|---|
+| Run time | 62 min | 39 s | |
+| Fan energy | 410.39 kWh | 411.95 kWh | +0.38 % |
+| Evaporation | 522.615 m^3 | 522.620 m^3 | +0.001 % |
+| Heat | 455.63 MWh | 455.86 MWh | +0.05 % |
+| Hours limited / full air / Frost-Umgebung | 28 / 29 / 875 | 28 / 29 / 875 | 0 |
+| Hours min air | 33 | 30 | 3 hours at the border counted as controlled |
+
+Per hour (8696 table hours): air flow mean +0.11 % (99 % of the hours within 0.30 %, max 0.54 %), fan power mean
++0.31 % (99 % within 0.89 %, max 1.66 %), evaporation within 0.11 %. 64 hours solved directly. The small positive bias
+comes from the linear interpolation of the convex ln Me over T_L (a first table with 2 K and 24 x points gave
++0.95 % fan energy). The table is used for design.py and the sensitivities; final results of the chosen design can be
+checked with a direct year.
+
 ## Cost model (`costs.py`)
 
 **Annuity method of VDI 2067 Blatt 1** (decision 2026-12-08; formulas and values transcribed by Jonas from the norm,
@@ -486,20 +525,20 @@ recommendation of the norm; a sensitivity on q is planned. With all factors 1 th
 annual costs (test). Table A3 gives 0 operating hours for these components, so A_B1 = 0.
 
 **Investment A_0** (VDI 2067 gives no prices):
-- Tower, default `kintner_meyer`: Kintner-Meyer & Emery 1995 (ASHRAE J. 37(4) 46-55), cited after Rubio-Castro et
+- Tower: Kintner-Meyer & Emery 1995 (ASHRAE J. 37(4) 46-55), cited after Rubio-Castro et
   al. 2011, Eq. (39): C = 31185 + 1606.15 A_fr L_fi + 1097.5 m_dot_L [US$, film fill]. Own assumptions (Rubio gives
   neither): price basis 1995 (CEPCI 381.1, from a secondary source, to be checked), installation included, U.S.
   price treated as Gulf Coast basis. The cost depends on fill volume and air flow, so L_fi and the air velocity have
-  a price (design.py). Rough check at 100 kg/s: about 230,000 US$ (1995) against 265,000 US$ (2010) of Towler's
-  "cooling tower and pumps".
-- `plant` (plausibility check only): Towler Table 7.2, p. 255, 170000 + 1500 S^0.9 (S in L/s, 100-10000 L/s, pumps
-  and installation included); depends only on the water flow, not on geometry or approach.
+  a price (design.py). Plausibility (hand check, not in the code): at 100 kg/s about 230,000 US$ (1995) against
+  265,000 US$ (2010) of Towler Table 7.2, p. 255, "cooling tower and pumps" (170000 + 1500 S^0.9, S in L/s,
+  100-10000 L/s). Towler's relation is not used: it depends only on the water flow (not on geometry or approach) and
+  is not valid below 100 L/s (500 kW is about 10 L/s).
 - Conversion (Towler p. 265): C_EUR = C_US$ CEPCI / CEPCI_basis * 1.11 / 1.1312; CEPCI 882.6 (August 2026, final),
   f_loc 1.11 (Germany, Table 7.7, 2003), 1.1312 US$/EUR (2003, Bundesbank); today's exchange rate cancels.
 - Pump: price open (Jonas), input `CostParams.A0_pump_eur`, 0 until then.
 
-The Towler variant `components` (packing, blower, pump of Table 7.2) of 2026-12-04 was removed: Towler's blower is a
-process blower (193,000 EUR installed for one module).
+The Towler variants of 2026-12-04 were removed: `components` (Towler's blower is a process blower, 193,000 EUR
+installed for one module) and, 2026-12-08, `plant` (see above).
 
 First result (year file 2026-12-01, tower of 1 kg/s, pump 0 EUR): A_0 = 75,393 EUR; A_N,K 7,117, A_N,V 3,645 (first
 year 2,897), A_N,B 3,321, A_N,S 1,315, total A_N = 15,397 EUR/a. The fixed part of Kintner-Meyer (31,185 US$)
@@ -559,12 +598,20 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 
 ## Change log
 
+**2026-12-08 (2)**
+- New `me_table.py`: table mode of the year evaluation (section "Table mode"): required Merkel number and outlet air on
+  a grid, built once (about 35 min), interpolated; `evaluate.control_point_table`, `evaluate.year(method='table')`,
+  result rows with the column `source`. Direct year 62 min -> table 39 s, fan energy +0.38 %, evaporation +0.001 %.
+- `evaluate.control_point` and the table mode share `_result_row`.
+- Tests: table nodes and interpolation, table point against the direct point, fallback to direct, method check.
+
 **2026-12-08**
 - `costs.py` rebuilt on the annuity method of VDI 2067 Blatt 1 (section "Cost model"): four cost groups,
   replacements and residual value per component (Table A3: tower as Rückkühlwerk, pump), price-dynamic factors
   (q 1.07, r after the worked example), other costs 1.5 % (Towler). Investment of the tower after Kintner-Meyer &
   Emery (via Rubio-Castro Eq. 39), Towler `plant` kept as a check, `components` removed. Pump price open.
 - `year_report.py`: sheet 'Kosten' rebuilt (VDI groups as formulas); Info texts updated.
+- Towler `plant` removed from `costs.py` and the sheet (only a hand check in the docs).
 - Tests: VDI factors (worked example), replacements and residual value, investment, static limit, Excel sheet.
 
 **2026-12-04**
@@ -686,7 +733,10 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 - [x] Supervisor (2026-12-08): larger plants with size sensitivity (500 kW case), realistic interest, air velocity
   as design variable, insurance/taxes and maintenance for all systems
 - [ ] Pump price (investment and installation)
-- [ ] Size sensitivity of CAPEX and OPEX (500 kW reference); several cells for large plants?
+- [x] Table mode for fast year runs (`me_table.py`) -- 2026-12-08
+- [ ] design.py: grid L_fi 0.6 / 0.9 / 1.2 m, v in 0.25 m/s steps inside the fill range, A_F/A_fr = 0.5; objective A_N
+- [ ] Size sensitivity of CAPEX and OPEX, 50 kW ... 5 MW (500 kW reference); cells up to about 4 m fan diameter,
+  Kintner-Meyer fixed part per cell
 - [ ] Sensitivity on the interest factor q
 - [ ] Check CEPCI 1995 = 381.1 in a primary source
 - [ ] The same cost items for the predecessor's dry and hybrid cooler (maintenance 3 %, Towler investment)

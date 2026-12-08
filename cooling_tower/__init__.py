@@ -30,6 +30,7 @@ Le_f (Lewis factor), sat_W / sat_L = saturated at the water / air temperature.
   water_balance.py   evaporation, drift, blowdown, make-up water, wastewater, water cost  [done]
   design.py          design: required Merkel number over L/G, fill height and cross-section, cost optimum
   costs.py           annuity method VDI 2067 Bl. 1, investment Kintner-Meyer (via Rubio-Castro)  [done, pump price open]
+  me_table.py        table mode of the year: required Merkel number interpolated (built once, cache/)  [done]
   evaluate.py        one operating point -> one result row with the SAME columns as comparison/evaluate.run_point
 
 Status: moist_air.py and poppe.py (design mode) implemented and tested (tests/test_cooling_tower.py); the other modules
