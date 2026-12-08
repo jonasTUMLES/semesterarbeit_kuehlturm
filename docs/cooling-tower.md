@@ -447,6 +447,67 @@ make-up 961.1 m^3 (1.84 x evaporation), wastewater 432.2 m^3; water cost 1768 EU
 together 2641 EUR/a.
 Smallest hourly evaporation 56 kg/h, so the blowdown is never clipped. Make-up per month 71-87 m^3.
 
+## Cost model (`costs.py`)
+
+**Annuity method of VDI 2067 Blatt 1** (decision 2026-12-08; formulas and values transcribed by Jonas from the norm,
+the norm itself may not be copied). Four cost groups, no revenues:
+
+    A_N = A_N,K + A_N,V + A_N,B + A_N,S                                    [EUR/a]
+
+    a = (q - 1) / (1 - q^-T)                       annuity factor (q = 1: 1/T)
+    b = [1 - (r/q)^T] / (q - r)                    price-dynamic present-value factor (r = q: T/q)
+
+    A_N,K = (A_0 + A_1 + ... + A_n - R_W) a        per component
+    A_n   = A_0 r_K^(n T_N) / q^(n T_N)            present value of the n-th replacement
+    R_W   = A_0 r_K^(n T_N) [(n+1) T_N - T] / T_N / q^T     residual value
+    A_N,V = A_V1 a b_V,   A_V1 = E_el c_el + V_makeup c_W + V_wastewater c_AW   (first year)
+    A_N,B = A_B1 a b_B + A_IN a b_I,   A_IN = sum A_0 (f_Inst + f_W+Insp)
+    A_N,S = A_S1 a b_S,   A_S1 = f_S sum A_0
+
+The norm does not define the number of replacements; own definition n = ceil(T / T_N) - 1 (the last replacement still
+has life left at the end: n T_N < T <= (n+1) T_N). Examples: T = 20, T_N = 15: n = 1, residual 2/3; T_N = 20: n = 0;
+T_N = 8: n = 2, residual 1/2.
+
+| Input | Value | Source |
+|---|---|---|
+| T | 20 a | service life of the cooling tower (Table A3), as the predecessor |
+| q | 1.07 | worked example of VDI 2067 Bl. 1 (burner of a heating) |
+| r_K, r_V, r_I | 1.03 | same example |
+| r_B, r_S | 1.02 | same example |
+| Tower (whole, incl. fan) | T_N 20 a, f_Inst 2 %, f_W+Insp 1.5 %, 0 h/a | Annex A, Table A3, 2.3.2.3 Rückkühlwerke |
+| Pump | T_N 10 a, f_Inst 2 %, f_W+Insp 0 %, 0 h/a | Table A3, 2.2.2 Kaltwasser, Pumpen |
+| f_S (insurance, taxes) | 1.5 %/a of A_0 | Towler & Sinnott 2022, Sec. 8.2.2, p. 280 (1-2 %) |
+| Electricity | 0.2726 EUR/kWh | predecessor (`src/parameters.py`) |
+| Water, wastewater | 1.84 / 2.02 EUR/m^3 | `water_balance.py` |
+
+The example of the norm uses T = 30 a: b = 17.028 (r = 1.03) and 15.241 (r = 1.02), reproduced by `pv_factor`
+(test). With T = 20 a: a = 0.09439, b = 13.332 (r = 1.03), 12.320 (r = 1.02). q and r are example values, not a
+recommendation of the norm; a sensitivity on q is planned. With all factors 1 the annuities reduce to the static
+annual costs (test). Table A3 gives 0 operating hours for these components, so A_B1 = 0.
+
+**Investment A_0** (VDI 2067 gives no prices):
+- Tower, default `kintner_meyer`: Kintner-Meyer & Emery 1995 (ASHRAE J. 37(4) 46-55), cited after Rubio-Castro et
+  al. 2011, Eq. (39): C = 31185 + 1606.15 A_fr L_fi + 1097.5 m_dot_L [US$, film fill]. Own assumptions (Rubio gives
+  neither): price basis 1995 (CEPCI 381.1, from a secondary source, to be checked), installation included, U.S.
+  price treated as Gulf Coast basis. The cost depends on fill volume and air flow, so L_fi and the air velocity have
+  a price (design.py). Rough check at 100 kg/s: about 230,000 US$ (1995) against 265,000 US$ (2010) of Towler's
+  "cooling tower and pumps".
+- `plant` (plausibility check only): Towler Table 7.2, p. 255, 170000 + 1500 S^0.9 (S in L/s, 100-10000 L/s, pumps
+  and installation included); depends only on the water flow, not on geometry or approach.
+- Conversion (Towler p. 265): C_EUR = C_US$ CEPCI / CEPCI_basis * 1.11 / 1.1312; CEPCI 882.6 (August 2026, final),
+  f_loc 1.11 (Germany, Table 7.7, 2003), 1.1312 US$/EUR (2003, Bundesbank); today's exchange rate cancels.
+- Pump: price open (Jonas), input `CostParams.A0_pump_eur`, 0 until then.
+
+The Towler variant `components` (packing, blower, pump of Table 7.2) of 2026-12-04 was removed: Towler's blower is a
+process blower (193,000 EUR installed for one module).
+
+First result (year file 2026-12-01, tower of 1 kg/s, pump 0 EUR): A_0 = 75,393 EUR; A_N,K 7,117, A_N,V 3,645 (first
+year 2,897), A_N,B 3,321, A_N,S 1,315, total A_N = 15,397 EUR/a. The fixed part of Kintner-Meyer (31,185 US$)
+dominates at this size; the size sensitivity follows.
+
+`python -m cooling_tower.costs [year file]` prints the breakdown and writes the year report with the Excel sheet
+'Kosten' (the same model as formulas, inputs blue); `evaluate.py` does the same after a year run.
+
 ## Pressure drop (`pressure_drop.py`)
 
 Forced draft: fan at the bottom, blowing into a plenum below the fill; the fan has to provide the total pressure drop
@@ -497,6 +558,23 @@ Example (37 -> 25 °C, L/G = 1, G_W = G_L = 3 kg/(m^2 s), L_fi = 1.2 m, A_F = A_
 Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, exit 4.5 Pa, the rest 1-2 Pa each.
 
 ## Change log
+
+**2026-12-08**
+- `costs.py` rebuilt on the annuity method of VDI 2067 Blatt 1 (section "Cost model"): four cost groups,
+  replacements and residual value per component (Table A3: tower as Rückkühlwerk, pump), price-dynamic factors
+  (q 1.07, r after the worked example), other costs 1.5 % (Towler). Investment of the tower after Kintner-Meyer &
+  Emery (via Rubio-Castro Eq. 39), Towler `plant` kept as a check, `components` removed. Pump price open.
+- `year_report.py`: sheet 'Kosten' rebuilt (VDI groups as formulas); Info texts updated.
+- Tests: VDI factors (worked example), replacements and residual value, investment, static limit, Excel sheet.
+
+**2026-12-04**
+- New `costs.py`: cost model after Towler & Sinnott 2022 (section "Cost model"): Table 7.2 items in two variants
+  (`components` / `plant`), Hand factors, CEPCI 882.6 and location factor, ACCR, electricity, water, maintenance,
+  TAC (`annual_cost`). Decisions a-e, g of 2026-12-04; f and the interest rate open.
+- `year_report.py`: sheet 'Kosten' (formulas) when a tower is passed (`report(..., tower=...)`); Info texts
+  'Investition' and 'Jahreskosten'; Info text 'Lüfter' corrected to A_F = 0.5 A_fr.
+- `evaluate.py`: prints the annual cost after a year run and passes the tower to the report.
+- Tests: ACCR against Table 9.3, conversion factor, range warning, CAPEX of both variants, TAC sum, Excel sheet.
 
 **2026-12-02 (2)**
 - The freeze flag is called "Stunden mit Frost-Umgebung" (hours with ambient below 0 °C; the water itself stays at or
@@ -604,7 +682,14 @@ Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, ex
 - [x] Outlet of the tower open (no outlet shell) -- confirmed 2026-12-02
 - [x] Fit of the fill correlation to the 54 re-evaluated tests (`fill.py`), without temperature term
 - [x] Loss coefficient of the fill: Kloppers T.4 (K_P only 0.3 % below K_M) -- 2026-11-18
-- [ ] Common capital-cost basis for all three systems
+- [x] Cost model of the tower (`costs.py`, Towler 2022) -- 2026-12-04; rebuilt on VDI 2067 Bl. 1 -- 2026-12-08
+- [x] Supervisor (2026-12-08): larger plants with size sensitivity (500 kW case), realistic interest, air velocity
+  as design variable, insurance/taxes and maintenance for all systems
+- [ ] Pump price (investment and installation)
+- [ ] Size sensitivity of CAPEX and OPEX (500 kW reference); several cells for large plants?
+- [ ] Sensitivity on the interest factor q
+- [ ] Check CEPCI 1995 = 381.1 in a primary source
+- [ ] The same cost items for the predecessor's dry and hybrid cooler (maintenance 3 %, Towler investment)
 - [x] Wastewater fee: 2.02 EUR/m^3 on the blowdown (variant b, deduction § 7 EAS) -- 2026-11-27
 - [ ] Fair water comparison with the hybrid cooler: same fee rule for the pad water (predecessor: fee 0;
   evaporated pad water deducted like here?), bleed-off of the pad (ASHRAE Ch. 41)
@@ -619,7 +704,11 @@ Trinkwasseranalyse München; Kölle, Wasseranalysen - richtig beurteilt, 4th ed.
 et al. 1980); Standard Methods 2510 (APHA), cited after US EPA, 5.9 Conductivity; Bergemann 2005 (Wassergütestelle
 Elbe); Nitsche, Nitsche-Planungs-Atlas, Springer Vieweg 2020; Thacker, Design of medium pressure nozzles for cooling
 towers, M.Eng. thesis Stellenbosch 1997; Viljoen, Evaluation and performance prediction of cooling tower spray zones,
-M.Sc. thesis Stellenbosch 2006; Towler, Chemical Engineering Design, 3rd ed. 2022; Monroe, Improving Cooling Tower Fan System Efficiencies,
+M.Sc. thesis Stellenbosch 2006; Towler & Sinnott, Chemical Engineering Design, 3rd ed. 2022; Chemical Engineering
+Plant Cost Index (August 2026); VDI 2067 Blatt 1 (Wirtschaftlichkeit gebäudetechnischer Anlagen), Annex A,
+Table A3; Kintner-Meyer & Emery, Cost-optimal design for cooling towers, ASHRAE J. 37(4), 1995 (cited after
+Rubio-Castro et al. 2011); Deutsche Bundesbank, Lange Zeitreihen, Wechselkurse (2026); Berg, Lane & Larson,
+Water Use and Related Costs with Cooling Towers, ISWS Circular 86, 1963; Monroe, Improving Cooling Tower Fan System Efficiencies,
 Combustion 50(11), 1979; ASHRAE Handbook 2020, HVAC Systems and Equipment, Ch. 40; Landeshauptstadt München, Münchner Stadtentwässerung: FAQ Schmutzwassergebühr, Entwässerungsabgabensatzung (EAS)
 § 7, Merkblatt Mobile Standrohre (Stand 11/2025); Rubio-Castro et al.
 2011 (Appl. Therm. Eng. 31, 3615-3628); Picardo & Variyar 2012 (Energy Convers. Manag. 57, 167-172); Kröger 2004; Vitkovic 2017 (MCM'17, HTFF 136);

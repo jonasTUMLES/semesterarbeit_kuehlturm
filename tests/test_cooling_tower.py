@@ -853,3 +853,97 @@ def test_water_balance_summary_recomputes_columns():
     assert s['water_drift_m3'] == 0.0
     s0 = wb.annual_summary(rows)                                           # defaults: same as the stored columns
     assert s0['water_makeup_m3'] == pytest.approx(rows['m_dot_mu'].sum() * 3.6)
+
+
+# =============================================================================
+# costs.py: VDI 2067 Blatt 1 (annuity method), investment Kintner-Meyer / Towler
+# =============================================================================
+
+def _cost_rows(n=2):
+    """n hours of the year file format with the columns the cost model needs (stride 1)."""
+    import pandas as pd
+    base = dict(regime='controlled', T_a_amb=10.0, load=0.5, V_dot_a=0.5, P_fan=100.0, P_pump=60.0, Q_kW=50.0,
+                m_dot_ev=0.02, m_dot_c=1.0, T_c_o=25.0, target_met=True, limited=False, freeze=False,
+                fill_in_range=True, error='')
+    rows = pd.DataFrame([base] * n, index=pd.date_range('2026-01-01', periods=n, freq='h'))
+    rows.index.name = 'utc'
+    return rows
+
+
+def _cost_tower():
+    from cooling_tower import evaluate as ev
+    return ev.Tower(A_fr=0.4, L_fi=1.2, m_dot_W=1.0, m_dot_L_design=1.2, fill=None)
+
+
+def test_costs_vdi_factors():
+    # a = (q-1)/(1-q^-T); b = [1-(r/q)^T]/(q-r); worked example of VDI 2067 Bl. 1: q = 1.07, T = 30 a
+    from cooling_tower import costs
+    assert costs.annuity_factor(1.07, 20) == pytest.approx(0.09439, abs=1e-5)
+    assert costs.annuity_factor(1.0, 20) == 0.05
+    assert costs.pv_factor(1.03, 1.07, 30) == pytest.approx(17.028, abs=5e-4)
+    assert costs.pv_factor(1.02, 1.07, 30) == pytest.approx(15.241, abs=5e-4)
+    assert costs.pv_factor(1.07, 1.07, 20) == pytest.approx(20 / 1.07)
+    assert costs.annuity_factor(1.0, 20) * costs.pv_factor(1.0, 1.0, 20) == pytest.approx(1.0)
+
+
+def test_costs_replacements_and_residual_value():
+    from cooling_tower import costs
+    assert [costs.n_replacements(20, T_N) for T_N in (15, 20, 8, 10, 30)] == [1, 0, 2, 1, 0]
+    p = costs.CostParams(q=1.07, r_K=1.03, T=20)
+    k = costs.capital_annuity(1000.0, 15, p)
+    x = (1.03 / 1.07)**15
+    R_W = 1000.0 * 1.03**15 * (2 * 15 - 20) / 15 / 1.07**20
+    assert k['n'] == 1 and k['A_repl'] == pytest.approx(1000.0 * x) and k['R_W'] == pytest.approx(R_W)
+    assert k['AN_K'] == pytest.approx((1000.0 + 1000.0 * x - R_W) * costs.annuity_factor(1.07, 20))
+    k = costs.capital_annuity(1000.0, 10, p)                       # replacement after 10 a, no residual value
+    assert k['A_repl'] == pytest.approx(1000.0 * (1.03 / 1.07)**10) and k['R_W'] == pytest.approx(0.0)
+    p1 = costs.CostParams(q=1.0, r_K=1.0, T=20)
+    assert costs.capital_annuity(1000.0, 20, p1)['AN_K'] == pytest.approx(50.0)     # static: A_0 / T
+
+
+def test_costs_capex_tower():
+    from cooling_tower import costs
+    t = _cost_tower()
+    c = costs.capex_tower(t)
+    usd = 31185.0 + 1606.15 * 0.4 * 1.2 + 1097.5 * 1.2
+    assert c['C_tower_usd'] == pytest.approx(usd)
+    assert c['A0_tower_eur'] == pytest.approx(usd * 882.6 / 381.1 * 1.11 / 1.1312)
+    with pytest.warns(UserWarning, match='outside'):
+        c = costs.capex_tower(t, costs.CostParams(capex_method='plant'))   # 1 L/s below 100 L/s
+    assert c['C_tower_usd'] == pytest.approx(171500.0) and not c['in_range']
+    assert costs.to_eur(1.0, 532.9) == pytest.approx(882.6 / 532.9 * 1.11 / 1.1312)
+    with pytest.raises(ValueError):
+        costs.CostParams(capex_method='components')
+
+
+def test_costs_annual_cost_static_and_dynamic():
+    # q = r = 1: the annuities reduce to the static annual costs; default factors: A_N = sum of the four groups
+    from cooling_tower import costs
+    rows, t = _cost_rows(2), _cost_tower()
+    one = dict(q=1.0, r_K=1.0, r_V=1.0, r_B=1.0, r_I=1.0, r_S=1.0)
+    s = costs.annual_cost(t, rows, 1.0, costs.CostParams(A0_pump_eur=1000.0, **one))
+    A0 = s['A0_tower_eur'] + 1000.0
+    assert s['A0_eur'] == pytest.approx(A0)
+    assert s['E_el_kWh'] == pytest.approx(2 * 160.0 / 1e3)
+    assert s['AN_V_eur'] == pytest.approx(s['A_V1_eur'])
+    assert s['AN_B_eur'] == pytest.approx(0.035 * s['A0_tower_eur'] + 0.02 * 1000.0)
+    assert s['AN_S_eur'] == pytest.approx(0.015 * A0)
+    assert s['AN_K_eur'] == pytest.approx(s['A0_tower_eur'] / 20 + 2 * 1000.0 / 20)   # pump bought twice
+    s = costs.annual_cost(t, rows, 1.0)
+    assert s['AN_V_eur'] == pytest.approx(s['A_V1_eur'] * s['a'] * s['b_V'])
+    assert s['AN_eur'] == pytest.approx(s['AN_K_eur'] + s['AN_V_eur'] + s['AN_B_eur'] + s['AN_S_eur'])
+
+
+def test_year_report_cost_sheet(tmp_path):
+    # with a tower the workbook gets the sheet 'Kosten'; the total annuity is a formula
+    pytest.importorskip('openpyxl')
+    from openpyxl import load_workbook
+    from cooling_tower import year_report as yr
+    rows = _cost_rows(3)
+    path = yr.write_excel(rows, yr.monthly_table(rows), tmp_path / 'y.xlsx', tower=_cost_tower())
+    wb = load_workbook(path)
+    assert wb.sheetnames == ['Monate', 'Kosten', 'Stunden', 'Info']
+    total = [r for r in wb['Kosten'].iter_rows(values_only=True) if r[0] == 'Annuität der Gesamtkosten A_N'][0]
+    assert str(total[1]).startswith('=')
+    path = yr.write_excel(rows, yr.monthly_table(rows), tmp_path / 'n.xlsx')
+    assert 'Kosten' not in load_workbook(path).sheetnames

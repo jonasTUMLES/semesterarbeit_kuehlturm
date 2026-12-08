@@ -29,6 +29,7 @@ Le_f (Lewis factor), sat_W / sat_L = saturated at the water / air temperature.
   pressure_drop.py   air-side pressure drop of the tower (VDI N4 6.3/6.4, Kloppers App. D/T)  [done]
   water_balance.py   evaporation, drift, blowdown, make-up water, wastewater, water cost  [done]
   design.py          design: required Merkel number over L/G, fill height and cross-section, cost optimum
+  costs.py           annuity method VDI 2067 Bl. 1, investment Kintner-Meyer (via Rubio-Castro)  [done, pump price open]
   evaluate.py        one operating point -> one result row with the SAME columns as comparison/evaluate.run_point
 
 Status: moist_air.py and poppe.py (design mode) implemented and tested (tests/test_cooling_tower.py); the other modules
