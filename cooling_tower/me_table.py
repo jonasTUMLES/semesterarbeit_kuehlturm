@@ -14,13 +14,13 @@ Table (per grid point, poppe.design with m_dot_W = 1 kg/s, m_dot_L = x):
   axes   T_L    -12 ... 38 °C, step 1 K        (Munich year: -10.7 ... 36.7 °C)
          phi    0.10 ... 0.99, step 0.05 + 0.99 (year: 0.12 ... 0.99 after weather.RH_MAX)
          p      92000, 94600, 97200 Pa          (year: 92190 ... 97180 Pa; Me_req changes about 1.5 % per 1000 Pa)
-         x      0.15 ... 1.70, 36 points, geometric (fill range: G_L/G_W = 1.181/6.831 ... 4.186/2.687 = 0.17 ... 1.56)
+         x      0.15 ... 1.70, 72 points, geometric (fill range: G_L/G_W = 1.181/6.831 ... 4.186/2.687 = 0.17 ... 1.56)
   Me_req is interpolated as ln Me over ln x (power-law-like), linear in T_L, phi, p. Where poppe.design has no solution
   (too little air: driving force <= 0) the entry is NaN = infeasible.
 
 The table is stored in cache/cooling_tower/ (git-ignored, as the predecessor's cache/ntu_tables/); the file name
-carries the version and the water temperatures, so a changed setting builds a new table. Build time about 40 min
-(once per machine).
+carries the version and the water temperatures, so a changed setting builds a new table. 209,304 points, build time
+about 80 min (once per machine). Grid chosen 2026-12-09 after three tests (docs/cooling-tower.md, "Table mode").
 
 Use: evaluate.year(tower, method='table'). Hours the table cannot answer (min air, full air, root next to an infeasible
 cell, state outside the axes) are solved directly with evaluate.control_point. The accuracy against the direct year is
@@ -43,7 +43,7 @@ TABLE_VERSION = 1                                    # bump when poppe.py or the
 T_AXIS = np.arange(-12.0, 38.0 + 1e-9, 1.0)          # [°C]
 PHI_AXIS = np.append(np.arange(0.10, 0.95 + 1e-9, 0.05), 0.99)   # [-]
 P_AXIS = np.array([92000.0, 94600.0, 97200.0])       # [Pa]
-X_AXIS = np.geomspace(0.15, 1.70, 36)                # m_dot_L / m_dot_W [-]
+X_AXIS = np.geomspace(0.15, 1.70, 72)                # m_dot_L / m_dot_W [-]
 N_INTERVALS = 10                                     # = evaluate.N_INTERVALS_OPERATION
 CACHE_DIR = Path(__file__).resolve().parent.parent / 'cache' / 'cooling_tower'
 FIELDS = ('lnMe', 'T_L_o', 'Y_o', 'h_L_o', 'm_ev', 'supersat')
@@ -126,7 +126,7 @@ def get_table(T_W_i: float = 37.0, T_W_o: float = 25.0, saturation: str = 'coolp
             _tables[f.name] = tab
             return tab
     if progress:
-        print(f"building the Merkel table {f.name} (about 40 min, once) ...")
+        print(f"building the Merkel table {f.name} (duration depends on step size, t ~ 40-90 min) ...")
     tab = build(T_W_i, T_W_o, saturation=saturation, progress=progress)
     f.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(f, T=T_AXIS, phi=PHI_AXIS, p=P_AXIS, x=X_AXIS, build_s=tab.build_s, **tab.data)

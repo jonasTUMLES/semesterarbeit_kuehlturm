@@ -458,10 +458,12 @@ on the inlet air (T_L, phi, p) and the air-to-water ratio x = m_dot_L / m_dot_W 
 or the plant size (all per kg/s of water). The tower enters only through the Merkel number the fill PROVIDES (closed
 formula). One table therefore serves every design and size.
 
-- Table: ln Me_req, T_L,o, Y_o, h_L,o, m_dot_ev (per kg/s water), supersaturation on the grid T_L -12...38 °C (1 K),
-  phi 0.10...0.95 (0.05) and 0.99, p 92000 / 94600 / 97200 Pa, x 0.15...1.70 (36 points, geometric); 104,652
-  points, 52,922 of them infeasible (too little air, NaN). Interpolation linear in T_L, phi, p and ln x, Me as ln Me.
-  Stored in `cache/cooling_tower/me_table_v1_37_25.npz` (git-ignored); built once per machine, about 35 min
+- Table: ln Me_req, T_L,o, Y_o, h_L,o, m_dot_ev (per kg/s water), supersaturation on the grid T_L -12...38 °C
+  (1 K), phi 0.10...0.95 (0.05) and 0.99, p 92000 / 94600 / 97200 Pa, x 0.15...1.70 (72 points, geometric;
+  decision 2026-12-09); 209,304 points, 105,698 of them infeasible (too little air, NaN: the air would have to take up
+  about 50/x kJ/kg, more than the distance to h'' at 37 °C). Interpolation linear in T_L, phi, p and ln x, Me as
+  ln Me (Me falls with x roughly like a power law, straight in ln-ln). Stored in
+  `cache/cooling_tower/me_table_v1_37_25.npz` (git-ignored); built once per machine, about 80 min
   (`python -m cooling_tower.me_table`, or automatically at the first table run).
 - `evaluate.control_point_table`: brentq on x for Me_req(x) = Me_fill(x m_dot_W), then pressure drop and fan power as
   in `control_point` (shared `_result_row`). Solved directly instead (column `source` = 'direct'): min air and full
@@ -469,21 +471,25 @@ formula). One table therefore serves every design and size.
   saturation model or water temperatures than the table's.
 - `evaluate.year(tower, method='table')`.
 
-Check against the direct year (design tower, 2026-12-01 year file), 2026-12-08:
+Check against the direct year (design tower, 2026-12-01 year file), three grids tested on Jonas' machine
+(2026-12-08/09):
 
-| | direct | table | difference |
-|---|---|---|---|
-| Run time | 62 min | 39 s | |
-| Fan energy | 410.39 kWh | 411.95 kWh | +0.38 % |
-| Evaporation | 522.615 m^3 | 522.620 m^3 | +0.001 % |
-| Heat | 455.63 MWh | 455.86 MWh | +0.05 % |
-| Hours limited / full air / Frost-Umgebung | 28 / 29 / 875 | 28 / 29 / 875 | 0 |
-| Hours min air | 33 | 30 | 3 hours at the border counted as controlled |
+| | direct | 1 K / 36 x | 0.5 K / 36 x | **1 K / 72 x (used)** |
+|---|---|---|---|---|
+| Points / build time | | 104,652 / 35 min | 207,252 / 86 min | 209,304 / 80 min |
+| Run time of the year | 62 min | 39 s | 61 s | 61 s |
+| Fan energy | 410.39 kWh | +0.38 % | +0.29 % | 411.42 kWh, +0.25 % |
+| Evaporation | 522.615 m^3 | +0.001 % | -0.0002 % | 522.628 m^3, +0.002 % |
+| Heat | 455.63 MWh | +0.05 % | +0.05 % | 455.73 MWh, +0.02 % |
+| Hours min air (limited / full air / Frost-Umgebung) | 33 (28 / 29 / 875) | 30 | 31 | 33 (28 / 29 / 875) |
+| Hours in another regime than direct | | 3 | 2 | 0 |
 
-Per hour (8696 table hours): air flow mean +0.11 % (99 % of the hours within 0.30 %, max 0.54 %), fan power mean
-+0.31 % (99 % within 0.89 %, max 1.66 %), evaporation within 0.11 %. 64 hours solved directly. The small positive bias
-comes from the linear interpolation of the convex ln Me over T_L (a first table with 2 K and 24 x points gave
-+0.95 % fan energy). The table is used for design.py and the sensitivities; final results of the chosen design can be
+Per hour (table hours) for 0.5 K / 36 x and **1 K / 72 x**: fan power mean +0.26 % / **+0.16 %**, 99 % of the hours
+within 0.71 % / 0.79 %, max 1.38 % / 1.51 %; air flow mean +0.09 % / +0.06 %; evaporation within 0.07 % / 0.05 %.
+1 K / 72 x: 8694 hours from the table, 66 solved directly. The small positive bias comes from the linear
+interpolation of the convex ln Me; 1 K / 72 x has the smaller mean error and the same regime in every hour, the
+outliers (hot hours, T_L axis) are slightly larger. The annuity differs by about 1 EUR/a (15,398 against
+15,397 EUR/a). The table is used for design.py and the sensitivities; final results of the chosen design can be
 checked with a direct year.
 
 ## Cost model (`costs.py`)
@@ -597,6 +603,10 @@ Example (37 -> 25 °C, L/G = 1, G_W = G_L = 3 kg/(m^2 s), L_fi = 1.2 m, A_F = A_
 Delta_p = 160 Pa -- fill 110 Pa, drift eliminator 22 Pa, fan -> plenum 17 Pa, exit 4.5 Pa, the rest 1-2 Pa each.
 
 ## Change log
+
+**2026-12-09**
+- `me_table.py`: grid tests (Jonas): 0.5 K / 36 x (+0.29 % fan energy) and 1 K / 72 x (+0.25 %, mean per hour
+  +0.16 %, all regimes as direct). Chosen: T_L 1 K, x 72 points; 209,304 points, build about 80 min.
 
 **2026-12-08 (2)**
 - New `me_table.py`: table mode of the year evaluation (section "Table mode"): required Merkel number and outlet air on
